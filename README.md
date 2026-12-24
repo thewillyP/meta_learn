@@ -6,7 +6,7 @@ You bring a plain JAX loss. You keep your own training loop and your own data. T
 `step`, as Optax does.
 
 ```
-pip install git+https://github.com/Savin-Lab-Code/meta_learning.git
+pip install git+https://github.com/thewillyP/meta_learn.git
 ```
 
 ## Learn the learning rate while you train
