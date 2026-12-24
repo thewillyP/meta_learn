@@ -41,7 +41,7 @@ jobs:
 
       - name: Run the tests on them
         if: steps.newest.outputs.found
-        run: uv run --locked --extra runner --extra test pytest src/tests -n logical
+        run: uv run --locked --no-default-groups --extra runner --extra test pytest src/tests -n logical
 
   # Only this job may write to the repository, and it runs none of the new packages.
   pull-request:

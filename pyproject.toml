@@ -41,6 +41,54 @@ runner = [
 test = ["pytest>=9.0", "pytest-xdist>=3.8"]
 cuda13 = ["jax[cuda13]>=0.11.0"]
 
+[dependency-groups]
+dev = [
+    "meta_learn_lib[runner,test]",
+    "boto3",
+    "boto3-stubs[ssm]",
+    "imageio[ffmpeg]",
+    "ipykernel",
+    "ipympl",
+    "ipywidgets",
+    "lineax",
+    "matfree",
+    "moviepy",
+    "mypy",
+    "nbstripout",
+    "optuna",
+    "pandas",
+    "plotly",
+    "polars",
+    "py-spy",
+    "pyright",
+    "seaborn",
+    "toolz",
+    "torchviz",
+    "tueplots",
+    "xprof",
+]
+rl = [
+    "brax",
+    "continual-foragax",
+    "craftax",
+    "distrax",
+    "flashbax",
+    "flax",
+    "gymnasium[array-api,atari,box2d,classic-control,jax,mujoco,torch,toy-text]",
+    "gymnax",
+    "jaxtari",
+    "minigrid",
+    "mujoco<4",
+    "mujoco-mjx<4",
+    "navix",
+    "opencv-python-headless",
+    "playground==0.2.0",
+    "popgym",
+    "popjym",
+    "rlax",
+    "xminigrid",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["meta_learn_lib*"]
@@ -49,6 +97,20 @@ include = ["meta_learn_lib*"]
 filterwarnings = [
     "ignore:Could not resolve the type hint:UserWarning",
     "ignore:Could not determine whether:UserWarning",
+]
+
+[tool.uv]
+default-groups = ["dev", "rl"]
+# Skip versions published in the last week: a hacked release is often found within days.
+exclude-newer = "7 days"
+# gymnax and moviepy declare upper version limits that are out of date. Ignore only those.
+override-dependencies = [
+    { package = { name = "gymnax" }, dependencies = ["jax", "gymnasium"] },
+    { package = { name = "moviepy" }, dependencies = ["pillow"] },
+]
+# playground runs without warp-lang (400 MB).
+exclude-dependencies = [
+    { package = { name = "playground" }, dependencies = ["warp-lang"] },
 ]
 
 [[tool.uv.index]]
