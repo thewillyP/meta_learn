@@ -14,3 +14,62 @@ jobs:
         with:
           version: latest-known
       - run: uv run --locked --no-default-groups --extra runner --extra test pytest src/tests -n logical
+
+  # The image that jobs run in, named after uv.lock and Dockerfile. It is built once for each version of these two.
+  image:
+    needs: tests
+    if: github.ref == 'refs/heads/master'
+    strategy:
+      matrix:
+        include:
+          - chip: amd64
+            machine: ubuntu-latest
+          - chip: arm64
+            machine: ubuntu-24.04-arm
+    runs-on: ${{ matrix.machine }}
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    env:
+      CHIP: ${{ matrix.chip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check if this image exists
+        id: name
+        run: |
+          image="ghcr.io/thewillyp/meta_learn:$(cat uv.lock Dockerfile | sha256sum | cut -c1-12)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=$image-$CHIP" >> "$GITHUB_ENV"
+          echo "${{ github.token }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker manifest inspect "$image-$CHIP" > /dev/null || echo "MISSING=yes" >> "$GITHUB_ENV"
+
+      - name: Build
+        if: env.MISSING
+        run: docker build --provenance=false --sbom=false --tag "$IMAGE" .
+
+      - name: Run tests in it, read-only as on Torch
+        if: env.MISSING
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --env HOME=/tmp --env PYTHONPATH=src --env JAX_PLATFORMS=cpu \
+            --volume "$PWD:/work:ro" --workdir /work "$IMAGE" \
+            python -m pytest -p no:cacheprovider src/tests/test_package.py src/tests/test_run.py
+
+      - name: Publish
+        if: env.MISSING
+        run: docker push "$IMAGE"
+
+  both-chips:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
+    steps:
+      - name: Publish one name that covers both chips
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$IMAGE" "$IMAGE-amd64" "$IMAGE-arm64"

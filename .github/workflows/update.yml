@@ -64,7 +64,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch --create newest-versions
-          git commit --message "newest versions [skip ci]" uv.lock
+          git commit --message "newest versions" uv.lock
           git push --force origin newest-versions
           {
             echo "All tests pass on these versions: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -73,7 +73,7 @@ jobs:
             echo '```'
           } > body.md
           if [ "$(gh pr list --head newest-versions --state open --json number --jq length)" = 0 ]; then
-            gh pr create --base master --head newest-versions --title "newest versions [skip ci]" --body-file body.md
+            gh pr create --base master --head newest-versions --title "newest versions" --body-file body.md
           else
             gh pr edit newest-versions --body-file body.md
           fi
