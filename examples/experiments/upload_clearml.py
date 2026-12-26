@@ -10,7 +10,7 @@ from clearml.backend_api.session.client import APIClient
 from hydra.core.config_store import ConfigStore
 from omegaconf import MISSING, DictConfig, OmegaConf
 
-from clearml_settings import ONLY_HYDRA_READER, SlurmParams
+from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, SlurmParams
 from meta_learn_lib.logs.logs import Curve, hdf5_curves
 
 
@@ -20,6 +20,7 @@ class Args:
     name: str
     queue: str | None
     draft: bool
+    image: str
 
 
 @dataclass
@@ -66,6 +67,7 @@ store.store(
             name="upload_hdf5_curves",
             queue=None,
             draft=False,
+            image=JOB_IMAGE,
         ),
         "upload": Upload(
             log_dir="${SCRATCH}/offline_logs",
@@ -74,13 +76,7 @@ store.store(
             workers=5,
         ),
         "slurm": SlurmParams(
-            memory="16GB",
-            time="06:00:00",
-            cpu=4,
-            gpu=0,
-            log_dir="${SCRATCH}/logs",
-            skip_python_env_install=True,
-            comment="",
+            options="--time=06:00:00 --cpus-per-task=4 --mem=16G",
         ),
         "hydra": {"run": {"dir": "."}, "output_subdir": None},
     },
@@ -155,6 +151,7 @@ def main(config: DictConfig) -> None:
         )
         task.set_parameter("Hydra/SCRATCH", config.SCRATCH)
         task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
+        task.set_base_docker(docker_cmd=args.image)
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)
 

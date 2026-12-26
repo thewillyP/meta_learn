@@ -6,6 +6,7 @@ from clearml import Task
 from clearml.automation import HyperParameterOptimizer
 
 import configs
+from clearml_settings import JOB_IMAGE
 from meta_learn_lib.runner.sweeps import (
     checked_cells,
     described,
@@ -36,6 +37,7 @@ def main(sweep_file: str, check_only: bool, test: bool) -> None:
             task_type=Task.TaskTypes.optimizer,
         )
         manager.set_configuration_object(name="sweep", config_text=text, config_type="yaml")
+        manager.set_base_docker(docker_cmd=JOB_IMAGE)
         manager.execute_remotely(queue_name=sweep.manager_queue, clone=False, exit_process=True)
 
     manager = Task.init(task_type=Task.TaskTypes.optimizer)

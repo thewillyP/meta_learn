@@ -6,7 +6,7 @@ and which knobs change. Example:
     base: <task id>
     project: oho
     name: my sweep
-    queue: willyp
+    queue: torch
     manager_queue: services
     method: grid
     objectives:

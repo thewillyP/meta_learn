@@ -1,18 +1,19 @@
+import hashlib
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 os.environ["CLEARML_VCS_WORK_DIR"] = "src"
+
+# GitHub builds one image for each version of these two files and names it after them.
+REPOSITORY = Path(__file__).parent.parent.parent
+IMAGE_FILES = (REPOSITORY / "uv.lock").read_bytes() + (REPOSITORY / "Dockerfile").read_bytes()
+JOB_IMAGE = f"ghcr.io/thewillyp/meta_learn:{hashlib.sha256(IMAGE_FILES).hexdigest()[:12]}"
 
 
 @dataclass
 class SlurmParams:
-    memory: str
-    time: str
-    cpu: int
-    gpu: int
-    log_dir: str
-    skip_python_env_install: bool
-    comment: str
+    options: str
 
 
 ONLY_HYDRA_READER = {
