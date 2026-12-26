@@ -40,7 +40,7 @@ jobs:
       - name: Check if this image exists
         id: name
         run: |
-          image="ghcr.io/thewillyp/meta_learn:$(cat uv.lock Dockerfile | sha256sum | cut -c1-12)"
+          image=$(PYTHONPATH=examples/experiments python3 -c 'import clearml_settings; print(clearml_settings.JOB_IMAGE)')
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "IMAGE=$image-$CHIP" >> "$GITHUB_ENV"
           echo "${{ github.token }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin

@@ -5,7 +5,7 @@ from pathlib import Path
 
 os.environ["CLEARML_VCS_WORK_DIR"] = "src"
 
-# GitHub builds one image for each version of these two files and names it after them.
+# GitHub builds one image for each version of these two files and takes its name from here.
 REPOSITORY = Path(__file__).parent.parent.parent
 IMAGE_FILES = (REPOSITORY / "uv.lock").read_bytes() + (REPOSITORY / "Dockerfile").read_bytes()
 JOB_IMAGE = f"ghcr.io/thewillyp/meta_learn:{hashlib.sha256(IMAGE_FILES).hexdigest()[:12]}"
