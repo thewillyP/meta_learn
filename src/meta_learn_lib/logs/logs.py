@@ -10,6 +10,7 @@ import clearml
 import h5py
 import numpy as np
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 from plum import dispatch
 
 from ..environment.env import Env
@@ -26,7 +27,7 @@ class Picture:
     title: str
     series: str
     iteration: int
-    pixels: np.ndarray
+    pixels: NDArray[np.uint8]
 
 
 @dataclass(frozen=True)
@@ -233,7 +234,7 @@ def matplotlib_sink(directory: str) -> Generator[Sink]:
         image = height_width_channels(picture.pixels)
         figure = Figure()
         axes = figure.subplots()
-        axes.imshow(image, cmap="gray" if image.ndim == 2 else None, vmin=0.0, vmax=1.0)
+        axes.imshow(image, cmap="gray" if image.ndim == 2 else None, vmin=0, vmax=255)
         axes.set_title(f"{picture.title} - {picture.series}")
         axes.axis("off")
         figure.savefig(file_for(picture.title, picture.series, picture.iteration), dpi=150, bbox_inches="tight")
@@ -246,12 +247,16 @@ def matplotlib_sink(directory: str) -> Generator[Sink]:
         yield Sink(scalars=keep, picture=save)
     finally:
         for label, pieces in curves.items():
+            iterations = np.concatenate([steps for steps, _ in pieces])
+            values = np.concatenate([column for _, column in pieces])
+            finite = np.isfinite(values)
             figure = Figure(figsize=(10, 6))
             axes = figure.subplots()
             axes.plot(
-                np.concatenate([iterations for iterations, _ in pieces]),
-                np.concatenate([column for _, column in pieces]),
+                iterations[finite],
+                values[finite],
                 linewidth=1,
+                marker="." if np.count_nonzero(finite) == 1 else None,
             )
             axes.set_xlabel("Iteration")
             axes.set_ylabel("Value")
@@ -275,7 +280,7 @@ def clearml_sink(task: clearml.Task, title: str) -> Generator[Sink]:
             title=picture.title,
             series=picture.series,
             iteration=picture.iteration,
-            image=(np.clip(height_width_channels(picture.pixels), 0.0, 1.0) * 255).astype(np.uint8),
+            image=height_width_channels(picture.pixels),
         )
 
     try:

@@ -2,10 +2,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import overload
 import numpy as np
-import umap
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from numpy.typing import NDArray
 from plum import dispatch
+from umap.umap_ import UMAP
 
 from ..data.datasets import Pixels, inverse_pixel_function
 from ..environment.env import Env
@@ -80,8 +81,9 @@ class DisentanglementReporter(Reporter):
     metrics: Mapping[str, Metric]
 
 
-def for_display(images: np.ndarray, pixels: Pixels) -> np.ndarray:
-    return np.clip(inverse_pixel_function(pixels)(images), 0.0, 1.0)
+def for_display(images: np.ndarray, pixels: Pixels) -> NDArray[np.uint8]:
+    shown = np.clip(inverse_pixel_function(pixels)(images), 0.0, 1.0)
+    return np.round(shown * 255).astype(np.uint8)
 
 
 def tiled(images: np.ndarray, rows: int, columns: int) -> np.ndarray:
@@ -89,7 +91,7 @@ def tiled(images: np.ndarray, rows: int, columns: int) -> np.ndarray:
     return np.block([list(row) for row in in_rows])
 
 
-def drawn(figure: Figure) -> np.ndarray:
+def drawn(figure: Figure) -> NDArray[np.uint8]:
     canvas = FigureCanvasAgg(figure)
     canvas.draw()
     return np.asarray(canvas.buffer_rgba())[..., :3]
@@ -98,7 +100,7 @@ def drawn(figure: Figure) -> np.ndarray:
 def in_two_dimensions(points: np.ndarray) -> np.ndarray:
     if points.shape[1] == 2:
         return points
-    return umap.UMAP(n_components=2, n_neighbors=min(15, len(points) - 1)).fit_transform(points)
+    return UMAP(n_components=2, n_neighbors=min(15, len(points) - 1)).fit_transform(points)
 
 
 @overload
@@ -156,7 +158,7 @@ def report(kind: LabelledGridReporter, logs: Env, iteration: int, logging: Loggi
         )
         for axes, image, point in zip(tiles.flat, shown[place], logged_points[place], strict=True):
             picture = height_width_channels(image)
-            axes.imshow(picture, cmap="gray" if picture.ndim == 2 else None, vmin=0.0, vmax=1.0, aspect="auto")
+            axes.imshow(picture, cmap="gray" if picture.ndim == 2 else None, vmin=0, vmax=255, aspect="auto")
             axes.set_xticks([])
             axes.set_yticks([])
             axes.set_frame_on(False)
