@@ -200,7 +200,7 @@ def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> Sc
         per_step.scalars(table)
 
     run(
-        experiment,
+        replace(experiment, log_every=1),
         StartingFrom(state=trained),
         Logging(scalars=keep_and_pass_on, picture=per_step.picture, flush=logging.flush),
     )

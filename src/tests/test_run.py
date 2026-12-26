@@ -17,7 +17,7 @@ from meta_learn_lib.library.wiring import drop, log
 from meta_learn_lib.logs.logs import Logging, Picture
 from meta_learn_lib.reports.reports import PlotReporter
 from meta_learn_lib.runner.checkpoints import Checkpoints, FileCheckpoints, NoCheckpoints, keys_to_data
-from meta_learn_lib.runner.run import Experiment, Sampler, run
+from meta_learn_lib.runner.run import Experiment, Sampler, evaluate, run
 
 from .small_programs import (
     CARRIED,
@@ -160,3 +160,13 @@ def test_a_program_that_logs_nothing_still_runs():
     )
     assert len(calls) == experiment.calls
     assert eqx.tree_equal(with_logs, without_logs)
+
+
+def test_the_final_evaluation_does_not_depend_on_how_often_training_logs():
+    def final_loss(log_every: int) -> np.ndarray:
+        given = replace(experiment, calls=1, log_every=log_every)
+        quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
+        return evaluate(given, run(given, NoCheckpoints(), quiet), quiet).values["loss"]
+
+    assert np.isfinite(final_loss(1)).all()
+    assert np.array_equal(final_loss(1), final_loss(10))
