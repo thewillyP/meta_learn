@@ -87,7 +87,7 @@ def imported_by(folder: str) -> set[str]:
 
 
 def installed_with(requirements: list[str]) -> set[str]:
-    wanted = {re.split("[>=<]", requirement)[0].lower() for requirement in requirements}
+    wanted = {re.split(r"[\[>=<]", requirement)[0].lower() for requirement in requirements}
     return {
         package
         for package, distributions in packages_distributions().items()
