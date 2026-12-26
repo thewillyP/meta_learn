@@ -120,6 +120,7 @@ def main(typed: DictConfig) -> None:
         reuse_last_task_id=False,
         continue_last_task=0,
     )
+    task.get_logger().set_default_upload_destination(uri=task.output_uri)
     task.set_parameter("Hydra/SCRATCH", config.SCRATCH)
     task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
     task.set_base_docker(docker_cmd=args.image)
