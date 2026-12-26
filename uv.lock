@@ -801,6 +801,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/4c/29/65aef3ed592f0ab2d53fead54792f5ac4e8fdd0baa632470e3eb7e8255cb/clearml-2.4.2-py2.py3-none-any.whl", hash = "sha256:aaeb99a6781673e566e088c26f3d5a0e43327b395bfbbc13257a087f9c56dcf1", size = 1447215, upload-time = "2026-12-13T11:58:54.403Z" },
 ]
 
+[package.optional-dependencies]
+s3 = [
+    { name = "boto3" },
+]
+
 [[package]]
 name = "click"
 version = "8.5.1"
@@ -3010,7 +3015,7 @@ cuda13 = [
 ]
 runner = [
     { name = "absl-py" },
-    { name = "clearml" },
+    { name = "clearml", extra = ["s3"] },
     { name = "filelock" },
     { name = "grain" },
     { name = "h5py" },
@@ -3083,7 +3088,7 @@ rl = [
 [package.metadata]
 requires-dist = [
     { name = "absl-py", marker = "extra == 'runner'", specifier = ">=2.5" },
-    { name = "clearml", marker = "extra == 'runner'", specifier = ">=2.1" },
+    { name = "clearml", extras = ["s3"], marker = "extra == 'runner'", specifier = ">=2.1" },
     { name = "donotation", specifier = ">=0.0.10" },
     { name = "equinox", specifier = ">=0.13.8" },
     { name = "filelock", marker = "extra == 'runner'", specifier = ">=3.32" },

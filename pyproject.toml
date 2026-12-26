@@ -24,7 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 runner = [
     "absl-py>=2.5",
-    "clearml>=2.1",
+    "clearml[s3]>=2.1",
     "filelock>=3.32",
     "grain>=0.2.18",
     "h5py>=3.16",
