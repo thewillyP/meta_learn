@@ -16,6 +16,11 @@ class SlurmParams:
     options: str
 
 
+@dataclass
+class AwsParams:
+    max_hours: float | None
+
+
 ONLY_HYDRA_READER = {
     "hydra": True,
     "detect_repository": True,

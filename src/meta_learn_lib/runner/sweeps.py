@@ -107,6 +107,7 @@ class Sweep:
       objectives     what to make small or big
       limits         how much may run
       slurm          values for the slurm section of every cell
+      aws            values for the aws section of every cell
       set            knobs with the same value in every cell
       vary           knobs with several values; every combination is a cell
       one_of         bundles; each cell uses exactly one
@@ -122,6 +123,7 @@ class Sweep:
     objectives: list[Objective]
     limits: Limits
     slurm: dict[str, Any] = field(default_factory=dict)
+    aws: dict[str, Any] = field(default_factory=dict)
     set: dict[str, Any] = field(default_factory=dict)
     vary: dict[str, Any] = field(default_factory=dict)
     one_of: dict[str, Bundle] = field(default_factory=dict)
@@ -213,6 +215,7 @@ def parameters_of(sweep: Sweep, test: bool) -> list[Parameter]:
       one_of  -> one ParameterSet; each bundle is a dict of its knobs,
                  `Hydra/+<knob>` for an added argument, `Hydra/~<knob>` for a removed one
       slurm   -> `slurm/<name>` with one value
+      aws     -> `aws/<name>` with one value
     """
 
     def same(values: Mapping[str, object]) -> dict[str, object]:
@@ -236,6 +239,7 @@ def parameters_of(sweep: Sweep, test: bool) -> list[Parameter]:
         *varied(sweep.vary).values(),
         *(DiscreteParameterRange(name, values=[value]) for name, value in in_every_cell.items()),
         *(DiscreteParameterRange(f"slurm/{name}", values=[value]) for name, value in sweep.slurm.items()),
+        *(DiscreteParameterRange(f"aws/{name}", values=[value]) for name, value in sweep.aws.items()),
     ]
 
 

@@ -8,7 +8,7 @@ import hydra
 import jax
 from omegaconf import MISSING, DictConfig, OmegaConf
 
-from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, SlurmParams
+from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, AwsParams, SlurmParams
 import configs
 from meta_learn_lib.runner.checkpoints import ClearmlCheckpoints, FileCheckpoints, FromScratch, FromTask
 from meta_learn_lib.logs.logs import ClearmlLog, logging_to
@@ -53,6 +53,7 @@ OWN_KNOBS = {
     "slurm": SlurmParams(
         options='--time=03:00:00 --cpus-per-task=4 --mem=16G --gres=gpu:1 --comment="preemption=yes;requeue=true"',
     ),
+    "aws": AwsParams(max_hours=None),
 }
 store_knobs(
     configs=configs,
@@ -123,6 +124,7 @@ def main(typed: DictConfig) -> None:
     task.get_logger().set_default_upload_destination(uri=task.output_uri)
     task.set_parameter("Hydra/SCRATCH", config.SCRATCH)
     task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
+    task.connect(OmegaConf.to_container(config.aws, resolve=True), name="aws")
     task.set_base_docker(docker_cmd=args.image)
     if saved is not None:
         record_saved_config(

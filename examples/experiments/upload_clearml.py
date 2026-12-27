@@ -10,7 +10,7 @@ from clearml.backend_api.session.client import APIClient
 from hydra.core.config_store import ConfigStore
 from omegaconf import MISSING, DictConfig, OmegaConf
 
-from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, SlurmParams
+from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, AwsParams, SlurmParams
 from meta_learn_lib.logs.logs import Curve, hdf5_curves
 
 
@@ -78,6 +78,7 @@ store.store(
         "slurm": SlurmParams(
             options="--time=06:00:00 --cpus-per-task=4 --mem=16G",
         ),
+        "aws": AwsParams(max_hours=None),
         "hydra": {"run": {"dir": "."}, "output_subdir": None},
     },
 )
@@ -151,6 +152,7 @@ def main(config: DictConfig) -> None:
         )
         task.set_parameter("Hydra/SCRATCH", config.SCRATCH)
         task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
+        task.connect(OmegaConf.to_container(config.aws, resolve=True), name="aws")
         task.set_base_docker(docker_cmd=args.image)
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)
