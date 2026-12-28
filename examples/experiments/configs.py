@@ -57,9 +57,10 @@ RNN32_CLASSES = 10
 RNN32_HIDDEN = 32
 RNN32_TRAIN_BATCH = 100
 RNN32_VALIDATION_BATCH = 100
+RNN32_TRAIN_POOL = 50_000
+RNN32_VALIDATION_POOL = 10_000
 RNN32_TEST_POOL = 10_000
 RNN32_TEST_BATCH = 100
-RNN32_TEST_BATCHES = math.ceil(RNN32_TEST_POOL / RNN32_TEST_BATCH)
 RNN32_TRACE_SAMPLES = 8
 RNN32_WEIGHTS = RNN_LAYER_WEIGHTS | READOUT_WEIGHTS
 RNN32_CARRIED = RNN_LAYER_CARRIED
@@ -195,16 +196,6 @@ rnn32_baseline = baseline(
     test_own=RNN32_OWN,
     learner=rnn32_inner,
 )
-rnn32_evaluated = whole_pool_test(
-    example=rnn32_example,
-    mapped=RNN32_MAPPED,
-    batch=RNN32_TEST_BATCH,
-    batches=RNN32_TEST_BATCHES,
-    reduce=log_accuracy() >> masked_mean(),
-    weights=RNN32_WEIGHTS,
-    to_reset=RNN32_CARRIED,
-    own=RNN32_OWN,
-)
 rnn32_train_data = Mnist(
     train=True,
     pixels=MNIST_NORMALIZED,
@@ -214,7 +205,7 @@ rnn32_train_data = Mnist(
 rnn32_train_stream, rnn32_validation_stream, rnn32_test_stream = image_file_streams(
     dataset=rnn32_train_data,
     names=("x", "tgt"),
-    sizes=(50_000, 10_000),
+    sizes=(RNN32_TRAIN_POOL, RNN32_VALIDATION_POOL),
     test_size=RNN32_TEST_POOL,
     seed=1,
     padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
@@ -257,30 +248,41 @@ OHO_RNN32 = Experiment(
         ),
     ),
 )
-OHO_RNN32_EVALUATION = evaluated_once(
+OHO_RNN32_EVALUATIONS = evaluated_once(
     training=OHO_RNN32,
-    program=rnn32_evaluated,
-    stream=rnn32_test_stream,
+    example=rnn32_example,
+    mapped=RNN32_MAPPED,
+    batch=RNN32_TEST_BATCH,
+    reduce=log_accuracy() >> masked_mean(),
+    weights=RNN32_WEIGHTS,
+    to_reset=RNN32_CARRIED,
+    own=RNN32_OWN,
+    sets=(
+        WholeSet(stream=rnn32_train_stream, size=RNN32_TRAIN_POOL),
+        WholeSet(stream=rnn32_validation_stream, size=RNN32_VALIDATION_POOL),
+        WholeSet(stream=rnn32_test_stream, size=RNN32_TEST_POOL),
+    ),
 )
 OHO_RNN32_TRIAL = Trial(
     training=OHO_RNN32,
-    evaluation=OHO_RNN32_EVALUATION,
+    evaluations=OHO_RNN32_EVALUATIONS,
 )
 RNN32_BASELINE_TRIAL = Trial(
     training=replace(
         OHO_RNN32,
         program=rnn32_baseline,
     ),
-    evaluation=OHO_RNN32_EVALUATION,
+    evaluations=OHO_RNN32_EVALUATIONS,
 )
 
 VAE_LATENT = 2
 VAE_PRIOR = GaussianPrior(mu=0.0, log_var=0.0)
 VAE_TRAIN_BATCH = 1000
 VAE_VALIDATION_BATCH = 1000
+VAE_TRAIN_POOL = 50_000
+VAE_VALIDATION_POOL = 10_000
 VAE_TEST_POOL = 10_000
 VAE_TEST_BATCH = 1000
-VAE_TEST_BATCHES = math.ceil(VAE_TEST_POOL / VAE_TEST_BATCH)
 VAE_PRIOR_SAMPLES = 8
 VAE_LATENT_SAMPLES = 512
 VAE_GRID_PER_AXIS = 10
@@ -345,16 +347,6 @@ vae_baseline = baseline(
     test_own=VAE_OWN,
     learner=vae_learner,
 )
-vae_evaluated = whole_pool_test(
-    example=vae_example,
-    mapped=VAE_MAPPED,
-    batch=VAE_TEST_BATCH,
-    batches=VAE_TEST_BATCHES,
-    reduce=vae_elbo,
-    weights=VAE_WEIGHTS,
-    to_reset=VAE_CARRIED,
-    own=VAE_OWN,
-)
 vae_train_data = Mnist(
     train=True,
     pixels=MNIST_NORMALIZED,
@@ -364,7 +356,7 @@ vae_train_data = Mnist(
 vae_train_stream, vae_validation_stream, vae_test_stream = image_file_streams(
     dataset=vae_train_data,
     names=("image", "label"),
-    sizes=(50_000, 10_000),
+    sizes=(VAE_TRAIN_POOL, VAE_VALIDATION_POOL),
     test_size=VAE_TEST_POOL,
     seed=1,
     padding={"image": UNLABELED_MASK, "label": LABEL_MASK},
@@ -475,14 +467,24 @@ VAE_BASELINE = Experiment(
         ),
     ),
 )
-VAE_BASELINE_EVALUATION = evaluated_once(
+VAE_BASELINE_EVALUATIONS = evaluated_once(
     training=VAE_BASELINE,
-    program=vae_evaluated,
-    stream=vae_test_stream,
+    example=vae_example,
+    mapped=VAE_MAPPED,
+    batch=VAE_TEST_BATCH,
+    reduce=vae_elbo,
+    weights=VAE_WEIGHTS,
+    to_reset=VAE_CARRIED,
+    own=VAE_OWN,
+    sets=(
+        WholeSet(stream=vae_train_stream, size=VAE_TRAIN_POOL),
+        WholeSet(stream=vae_validation_stream, size=VAE_VALIDATION_POOL),
+        WholeSet(stream=vae_test_stream, size=VAE_TEST_POOL),
+    ),
 )
 VAE_BASELINE_TRIAL = Trial(
     training=VAE_BASELINE,
-    evaluation=VAE_BASELINE_EVALUATION,
+    evaluations=VAE_BASELINE_EVALUATIONS,
 )
 
 vae_oho_elbo = weighted_elbo(beta=0.00001)
@@ -555,29 +557,29 @@ oho_vae = oho(
     ),
     meta=vae_oho_meta,
 )
-vae_oho_evaluated = whole_pool_test(
-    example=vae_example,
-    mapped=VAE_MAPPED,
-    batch=VAE_TEST_BATCH,
-    batches=VAE_TEST_BATCHES,
-    reduce=vae_elbo,
-    weights=VAE_WEIGHTS,
-    to_reset=VAE_CARRIED,
-    own=VAE_HELD_OUT_OWN,
-)
 OHO_VAE = replace(
     VAE_BASELINE,
     program=oho_vae,
     log_title="oho_vae",
 )
-OHO_VAE_EVALUATION = replace(
-    VAE_BASELINE_EVALUATION,
-    program=vae_oho_evaluated,
-    log_title="oho_vae",
+OHO_VAE_EVALUATIONS = evaluated_once(
+    training=OHO_VAE,
+    example=vae_example,
+    mapped=VAE_MAPPED,
+    batch=VAE_TEST_BATCH,
+    reduce=vae_elbo,
+    weights=VAE_WEIGHTS,
+    to_reset=VAE_CARRIED,
+    own=VAE_HELD_OUT_OWN,
+    sets=(
+        WholeSet(stream=vae_train_stream, size=VAE_TRAIN_POOL),
+        WholeSet(stream=vae_validation_stream, size=VAE_VALIDATION_POOL),
+        WholeSet(stream=vae_test_stream, size=VAE_TEST_POOL),
+    ),
 )
 OHO_VAE_TRIAL = Trial(
     training=OHO_VAE,
-    evaluation=OHO_VAE_EVALUATION,
+    evaluations=OHO_VAE_EVALUATIONS,
 )
 
 SOS_GRID_SIZE = 28
@@ -596,12 +598,12 @@ sos_train_data = Sos(
     grid_size=SOS_GRID_SIZE,
     sigma_x=1.0,
     sigma_y=1.0,
-    centers=Outside(region=SOS_HOLE, count=50_000),
+    centers=Outside(region=SOS_HOLE, count=VAE_TRAIN_POOL),
     seed=0,
 )
 sos_validation_data = replace(
     sos_train_data,
-    centers=Inside(region=SOS_HOLE, count=10_000),
+    centers=Inside(region=SOS_HOLE, count=VAE_VALIDATION_POOL),
     seed=1,
 )
 sos_test_data = replace(
@@ -749,14 +751,24 @@ SOS_BASELINE = replace(
         ),
     ),
 )
-SOS_BASELINE_EVALUATION = replace(
-    VAE_BASELINE_EVALUATION,
-    streams=(sos_test_stream,),
-    log_title="sos_baseline",
+SOS_BASELINE_EVALUATIONS = evaluated_once(
+    training=SOS_BASELINE,
+    example=vae_example,
+    mapped=VAE_MAPPED,
+    batch=VAE_TEST_BATCH,
+    reduce=vae_elbo,
+    weights=VAE_WEIGHTS,
+    to_reset=VAE_CARRIED,
+    own=VAE_OWN,
+    sets=(
+        WholeSet(stream=sos_train_stream, size=VAE_TRAIN_POOL),
+        WholeSet(stream=sos_validation_stream, size=VAE_VALIDATION_POOL),
+        WholeSet(stream=sos_test_stream, size=VAE_TEST_POOL),
+    ),
 )
 SOS_BASELINE_TRIAL = Trial(
     training=SOS_BASELINE,
-    evaluation=SOS_BASELINE_EVALUATION,
+    evaluations=SOS_BASELINE_EVALUATIONS,
 )
 sos_oho_elbo = weighted_elbo(beta=1.0)
 sos_oho_validation_elbo = weighted_elbo(beta=1.0)
@@ -844,18 +856,27 @@ OHO_SOS = replace(
     program=oho_sos,
     log_title="oho_sos",
 )
-OHO_SOS_EVALUATION = replace(
-    SOS_BASELINE_EVALUATION,
-    program=vae_oho_evaluated,
-    log_title="oho_sos",
+OHO_SOS_EVALUATIONS = evaluated_once(
+    training=OHO_SOS,
+    example=vae_example,
+    mapped=VAE_MAPPED,
+    batch=VAE_TEST_BATCH,
+    reduce=vae_elbo,
+    weights=VAE_WEIGHTS,
+    to_reset=VAE_CARRIED,
+    own=VAE_HELD_OUT_OWN,
+    sets=(
+        WholeSet(stream=sos_train_stream, size=VAE_TRAIN_POOL),
+        WholeSet(stream=sos_validation_stream, size=VAE_VALIDATION_POOL),
+        WholeSet(stream=sos_test_stream, size=VAE_TEST_POOL),
+    ),
 )
 OHO_SOS_TRIAL = Trial(
     training=OHO_SOS,
-    evaluation=OHO_SOS_EVALUATION,
+    evaluations=OHO_SOS_EVALUATIONS,
 )
 
 LOWCAP_POOL = 50_000
-LOWCAP_TEST_BATCHES = math.ceil(LOWCAP_POOL / VAE_TEST_BATCH)
 LOWCAP_HOLE = Region(x_low=9.0, x_high=19.0, y_low=9.0, y_high=19.0)
 LOWCAP_HOLE_LEFT = Region(x_low=9.0, x_high=14.0, y_low=9.0, y_high=19.0)
 LOWCAP_HOLE_RIGHT = Region(x_low=14.0, x_high=19.0, y_low=9.0, y_high=19.0)
@@ -974,16 +995,6 @@ sos_beta_oho_lowcap_dec = oho(
     ),
     meta=lowcap_meta,
 )
-sos_beta_oho_lowcap_dec_evaluated = whole_pool_test(
-    example=lowcap_example,
-    mapped=VAE_MAPPED,
-    batch=VAE_TEST_BATCH,
-    batches=LOWCAP_TEST_BATCHES,
-    reduce=lowcap_held_out_elbo,
-    weights=LOWCAP_WEIGHTS,
-    to_reset=VAE_CARRIED,
-    own=VAE_HELD_OUT_OWN,
-)
 SOS_BETA_OHO_LOWCAP_DEC = replace(
     SOS_BASELINE,
     program=sos_beta_oho_lowcap_dec,
@@ -1088,14 +1099,24 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
         ),
     ),
 )
-SOS_BETA_OHO_LOWCAP_DEC_EVALUATION = evaluated_once(
+SOS_BETA_OHO_LOWCAP_DEC_EVALUATIONS = evaluated_once(
     training=SOS_BETA_OHO_LOWCAP_DEC,
-    program=sos_beta_oho_lowcap_dec_evaluated,
-    stream=lowcap_test_stream,
+    example=lowcap_example,
+    mapped=VAE_MAPPED,
+    batch=VAE_TEST_BATCH,
+    reduce=lowcap_held_out_elbo,
+    weights=LOWCAP_WEIGHTS,
+    to_reset=VAE_CARRIED,
+    own=VAE_HELD_OUT_OWN,
+    sets=(
+        WholeSet(stream=lowcap_train_stream, size=LOWCAP_POOL),
+        WholeSet(stream=lowcap_validation_stream, size=LOWCAP_POOL),
+        WholeSet(stream=lowcap_test_stream, size=LOWCAP_POOL),
+    ),
 )
 SOS_BETA_OHO_LOWCAP_DEC_TRIAL = Trial(
     training=SOS_BETA_OHO_LOWCAP_DEC,
-    evaluation=SOS_BETA_OHO_LOWCAP_DEC_EVALUATION,
+    evaluations=SOS_BETA_OHO_LOWCAP_DEC_EVALUATIONS,
 )
 
 MEMSCAN_PIXELS = 28 * 28
@@ -1104,9 +1125,10 @@ MEMSCAN_CELL = 8
 MEMSCAN_CLASSES = 10
 MEMSCAN_TRAIN_BATCH = 100
 MEMSCAN_VALIDATION_BATCH = 100
+MEMSCAN_TRAIN_POOL = 50_000
+MEMSCAN_VALIDATION_POOL = 10_000
 MEMSCAN_TEST_POOL = 10_000
 MEMSCAN_TEST_BATCH = 100
-MEMSCAN_TEST_BATCHES = math.ceil(MEMSCAN_TEST_POOL / MEMSCAN_TEST_BATCH)
 MEMSCAN_WEIGHTS = LSTM_LAYER_WEIGHTS | READOUT_WEIGHTS
 MEMSCAN_CARRIED = LSTM_LAYER_CARRIED | MEMSCAN_MEMORY
 MEMSCAN_MAPPED = MEMSCAN_CARRIED | {"x", "tgt"}
@@ -1184,16 +1206,6 @@ memscan_tiny = baseline(
     test_own=MEMSCAN_OWN,
     learner=memscan_learner,
 )
-memscan_evaluated = whole_pool_test(
-    example=memscan_example,
-    mapped=MEMSCAN_MAPPED,
-    batch=MEMSCAN_TEST_BATCH,
-    batches=MEMSCAN_TEST_BATCHES,
-    reduce=log_accuracy() >> masked_mean(),
-    weights=MEMSCAN_WEIGHTS,
-    to_reset=MEMSCAN_CARRIED,
-    own=MEMSCAN_OWN,
-)
 memscan_train_data = Mnist(
     train=True,
     pixels=MNIST_NORMALIZED,
@@ -1203,7 +1215,7 @@ memscan_train_data = Mnist(
 memscan_train_stream, memscan_validation_stream, memscan_test_stream = image_file_streams(
     dataset=memscan_train_data,
     names=("x", "tgt"),
-    sizes=(50_000, 10_000),
+    sizes=(MEMSCAN_TRAIN_POOL, MEMSCAN_VALIDATION_POOL),
     test_size=MEMSCAN_TEST_POOL,
     seed=1,
     padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
@@ -1228,14 +1240,24 @@ MEMSCAN_TINY = Experiment(
     logs=(Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),),
     samplers=(),
 )
-MEMSCAN_TINY_EVALUATION = evaluated_once(
+MEMSCAN_TINY_EVALUATIONS = evaluated_once(
     training=MEMSCAN_TINY,
-    program=memscan_evaluated,
-    stream=memscan_test_stream,
+    example=memscan_example,
+    mapped=MEMSCAN_MAPPED,
+    batch=MEMSCAN_TEST_BATCH,
+    reduce=log_accuracy() >> masked_mean(),
+    weights=MEMSCAN_WEIGHTS,
+    to_reset=MEMSCAN_CARRIED,
+    own=MEMSCAN_OWN,
+    sets=(
+        WholeSet(stream=memscan_train_stream, size=MEMSCAN_TRAIN_POOL),
+        WholeSet(stream=memscan_validation_stream, size=MEMSCAN_VALIDATION_POOL),
+        WholeSet(stream=memscan_test_stream, size=MEMSCAN_TEST_POOL),
+    ),
 )
 MEMSCAN_TINY_TRIAL = Trial(
     training=MEMSCAN_TINY,
-    evaluation=MEMSCAN_TINY_EVALUATION,
+    evaluations=MEMSCAN_TINY_EVALUATIONS,
 )
 
 DELAY_ADD_FIRST = 15
@@ -1319,25 +1341,6 @@ delay_add_online = baseline(
     test_own=DELAY_ADD_ONLINE_HELD_OUT_OWN,
     learner=delay_add_learner,
 )
-delay_add_online_tested = whole_pool_test(
-    example=classifier(
-        features=source(name="x", shape=(2,)) >> delay_add_cell,
-        readout=delay_add_readout,
-        target="y",
-        label_mask=LABEL_MASK,
-        labels=Probabilities(classes=2),
-    ).scan(
-        to_scan=frozenset({"x", "y"}),
-        length=DELAY_ADD_TEST_STREAM_STEPS,
-    ),
-    mapped=RNN_LAYER_CARRIED | {"x", "y"},
-    batch=1,
-    batches=1,
-    reduce=log_accuracy() >> masked_mean(),
-    weights=DELAY_ADD_WEIGHTS,
-    to_reset=RNN_LAYER_CARRIED,
-    own=DELAY_ADD_TEST_OWN,
-)
 delay_add_online_data = DelayAdd(
     first_delay=DELAY_ADD_FIRST,
     second_delay=DELAY_ADD_SECOND,
@@ -1347,7 +1350,7 @@ delay_add_online_data = DelayAdd(
     mask_value=LABEL_MASK,
     seed=0,
 )
-delay_add_online_streams = three_streams(
+delay_add_online_train_stream, delay_add_online_validation_stream, delay_add_online_test_stream = three_streams(
     train=Examples(dataset=delay_add_online_data, names=("x", "y")),
     validation=Examples(dataset=replace(delay_add_online_data, seed=2), names=("x", "y")),
     test=Examples(dataset=replace(delay_add_online_data, seed=1), names=("x", "y")),
@@ -1358,7 +1361,7 @@ delay_add_online_streams = three_streams(
 )
 DELAY_ADD_ONLINE = Experiment(
     program=delay_add_online,
-    streams=delay_add_online_streams,
+    streams=(delay_add_online_train_stream, delay_add_online_validation_stream, delay_add_online_test_stream),
     root=DATA_ROOT,
     steps_per_call=250,
     calls=25,
@@ -1378,28 +1381,71 @@ DELAY_ADD_ONLINE = Experiment(
     ),
     samplers=(),
 )
-DELAY_ADD_ONLINE_EVALUATION = evaluated_once(
+delay_add_online_whole_streams = evaluated_once(
     training=DELAY_ADD_ONLINE,
-    program=delay_add_online_tested,
-    stream=DataStream(
-        pool=Examples(
-            dataset=replace(
-                delay_add_online_data,
-                bits=DELAY_ADD_TEST_STREAM_STEPS,
-                seed=1,
+    example=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_cell,
+        readout=delay_add_readout,
+        target="y",
+        label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
+    ).scan(
+        to_scan=frozenset({"x", "y"}),
+        length=DELAY_ADD_STREAM_STEPS,
+    ),
+    mapped=RNN_LAYER_CARRIED | {"x", "y"},
+    batch=1,
+    reduce=log_accuracy() >> masked_mean(),
+    weights=DELAY_ADD_WEIGHTS,
+    to_reset=RNN_LAYER_CARRIED,
+    own=DELAY_ADD_TEST_OWN,
+    sets=(
+        WholeSet(stream=delay_add_online_train_stream, size=1),
+        WholeSet(stream=delay_add_online_validation_stream, size=1),
+    ),
+)
+delay_add_online_short_test = evaluated_once(
+    training=DELAY_ADD_ONLINE,
+    example=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_cell,
+        readout=delay_add_readout,
+        target="y",
+        label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
+    ).scan(
+        to_scan=frozenset({"x", "y"}),
+        length=DELAY_ADD_TEST_STREAM_STEPS,
+    ),
+    mapped=RNN_LAYER_CARRIED | {"x", "y"},
+    batch=1,
+    reduce=log_accuracy() >> masked_mean(),
+    weights=DELAY_ADD_WEIGHTS,
+    to_reset=RNN_LAYER_CARRIED,
+    own=DELAY_ADD_TEST_OWN,
+    sets=(
+        WholeSet(
+            stream=DataStream(
+                pool=Examples(
+                    dataset=replace(
+                        delay_add_online_data,
+                        bits=DELAY_ADD_TEST_STREAM_STEPS,
+                        seed=1,
+                    ),
+                    names=("x", "y"),
+                ),
+                prefix=TEST_PREFIX,
+                shuffle=False,
+                padding=DELAY_ADD_PADDING,
+                picking=(),
+                seed=Fixed(seed=0),
             ),
-            names=("x", "y"),
+            size=1,
         ),
-        prefix=TEST_PREFIX,
-        shuffle=False,
-        padding=DELAY_ADD_PADDING,
-        picking=(),
-        seed=Fixed(seed=0),
     ),
 )
 DELAY_ADD_ONLINE_TRIAL = Trial(
     training=DELAY_ADD_ONLINE,
-    evaluation=DELAY_ADD_ONLINE_EVALUATION,
+    evaluations=delay_add_online_whole_streams + delay_add_online_short_test,
 )
 
 DELAY_ADD_SEQUENCE_STEPS = 100
@@ -1471,25 +1517,6 @@ delay_add_sequences = baseline(
     test_own=DELAY_ADD_SEQUENCE_HELD_OUT_OWN,
     learner=delay_add_learner,
 )
-delay_add_sequences_tested = whole_pool_test(
-    example=classifier(
-        features=source(name="x", shape=(2,)) >> delay_add_cell,
-        readout=delay_add_readout,
-        target="y",
-        label_mask=LABEL_MASK,
-        labels=Probabilities(classes=2),
-    ).scan(
-        to_scan=frozenset({"x", "y"}),
-        length=DELAY_ADD_SEQUENCE_STEPS,
-    ),
-    mapped=RNN_LAYER_CARRIED | {"x", "y"},
-    batch=DELAY_ADD_TEST_SEQUENCES,
-    batches=1,
-    reduce=log_accuracy() >> masked_mean(),
-    weights=DELAY_ADD_WEIGHTS,
-    to_reset=RNN_LAYER_CARRIED,
-    own=DELAY_ADD_TEST_OWN,
-)
 delay_add_sequence_data = replace(
     delay_add_online_data,
     bits=DELAY_ADD_SEQUENCE_STEPS,
@@ -1505,30 +1532,32 @@ delay_add_sequence_test_data = replace(
     count=DELAY_ADD_TEST_SEQUENCES,
     seed=1,
 )
-delay_add_sequence_streams = three_streams(
-    train=WithStarts(
-        of=Examples(dataset=delay_add_sequence_data, names=("x", "y")),
-        along="x",
-        name="starts",
-    ),
-    validation=WithStarts(
-        of=Examples(dataset=delay_add_sequence_validation_data, names=("x", "y")),
-        along="x",
-        name="starts",
-    ),
-    test=WithStarts(
-        of=Examples(dataset=delay_add_sequence_test_data, names=("x", "y")),
-        along="x",
-        name="starts",
-    ),
-    shuffle=True,
-    padding=DELAY_ADD_PADDING,
-    picking=(),
-    test_seed=Fixed(seed=0),
+delay_add_sequences_train_stream, delay_add_sequences_validation_stream, delay_add_sequences_test_stream = (
+    three_streams(
+        train=WithStarts(
+            of=Examples(dataset=delay_add_sequence_data, names=("x", "y")),
+            along="x",
+            name="starts",
+        ),
+        validation=WithStarts(
+            of=Examples(dataset=delay_add_sequence_validation_data, names=("x", "y")),
+            along="x",
+            name="starts",
+        ),
+        test=WithStarts(
+            of=Examples(dataset=delay_add_sequence_test_data, names=("x", "y")),
+            along="x",
+            name="starts",
+        ),
+        shuffle=True,
+        padding=DELAY_ADD_PADDING,
+        picking=(),
+        test_seed=Fixed(seed=0),
+    )
 )
 DELAY_ADD_SEQUENCES = Experiment(
     program=delay_add_sequences,
-    streams=delay_add_sequence_streams,
+    streams=(delay_add_sequences_train_stream, delay_add_sequences_validation_stream, delay_add_sequences_test_stream),
     root=DATA_ROOT,
     steps_per_call=70,
     calls=100,
@@ -1548,21 +1577,33 @@ DELAY_ADD_SEQUENCES = Experiment(
     ),
     samplers=(),
 )
-DELAY_ADD_SEQUENCES_EVALUATION = evaluated_once(
+DELAY_ADD_SEQUENCES_EVALUATIONS = evaluated_once(
     training=DELAY_ADD_SEQUENCES,
-    program=delay_add_sequences_tested,
-    stream=DataStream(
-        pool=Examples(dataset=delay_add_sequence_test_data, names=("x", "y")),
-        prefix=TEST_PREFIX,
-        shuffle=False,
-        padding=DELAY_ADD_PADDING,
-        picking=(),
-        seed=Fixed(seed=0),
+    example=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_cell,
+        readout=delay_add_readout,
+        target="y",
+        label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
+    ).scan(
+        to_scan=frozenset({"x", "y"}),
+        length=DELAY_ADD_SEQUENCE_STEPS,
+    ),
+    mapped=RNN_LAYER_CARRIED | {"x", "y"},
+    batch=DELAY_ADD_TEST_SEQUENCES,
+    reduce=log_accuracy() >> masked_mean(),
+    weights=DELAY_ADD_WEIGHTS,
+    to_reset=RNN_LAYER_CARRIED,
+    own=DELAY_ADD_TEST_OWN,
+    sets=(
+        WholeSet(stream=delay_add_sequences_train_stream, size=DELAY_ADD_TRAIN_SEQUENCES),
+        WholeSet(stream=delay_add_sequences_validation_stream, size=DELAY_ADD_VALIDATION_SEQUENCES),
+        WholeSet(stream=delay_add_sequences_test_stream, size=DELAY_ADD_TEST_SEQUENCES),
     ),
 )
 DELAY_ADD_SEQUENCES_TRIAL = Trial(
     training=DELAY_ADD_SEQUENCES,
-    evaluation=DELAY_ADD_SEQUENCES_EVALUATION,
+    evaluations=DELAY_ADD_SEQUENCES_EVALUATIONS,
 )
 
 MLP_IMAGE = (1, 28, 28)
@@ -1571,9 +1612,10 @@ MLP_HIDDEN = 128
 MLP_CLASSES = 10
 MLP_TRAIN_BATCH = 100
 MLP_VALIDATION_BATCH = 100
+MLP_TRAIN_POOL = 50_000
+MLP_VALIDATION_POOL = 10_000
 MLP_TEST_POOL = 10_000
 MLP_TEST_BATCH = 100
-MLP_TEST_BATCHES = math.ceil(MLP_TEST_POOL / MLP_TEST_BATCH)
 MLP_WEIGHTS = TWO_LAYER_WEIGHTS | READOUT_WEIGHTS
 MLP_CARRIED = FEEDFORWARD_CARRIED
 MLP_MAPPED = MLP_CARRIED | {"x", "tgt"}
@@ -1642,16 +1684,6 @@ mlp_baseline = baseline(
     test_own=MLP_OWN,
     learner=mlp_learner,
 )
-mlp_evaluated = whole_pool_test(
-    example=mlp_example,
-    mapped=MLP_MAPPED,
-    batch=MLP_TEST_BATCH,
-    batches=MLP_TEST_BATCHES,
-    reduce=log_accuracy() >> masked_mean(),
-    weights=MLP_WEIGHTS,
-    to_reset=MLP_CARRIED,
-    own=MLP_OWN,
-)
 mlp_train_data = Mnist(
     train=True,
     pixels=MNIST_NORMALIZED,
@@ -1661,7 +1693,7 @@ mlp_train_data = Mnist(
 mlp_train_stream, mlp_validation_stream, mlp_test_stream = image_file_streams(
     dataset=mlp_train_data,
     names=("x", "tgt"),
-    sizes=(50_000, 10_000),
+    sizes=(MLP_TRAIN_POOL, MLP_VALIDATION_POOL),
     test_size=MLP_TEST_POOL,
     seed=1,
     padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
@@ -1689,12 +1721,22 @@ MLP_BASELINE = Experiment(
     ),
     samplers=(),
 )
-MLP_BASELINE_EVALUATION = evaluated_once(
+MLP_BASELINE_EVALUATIONS = evaluated_once(
     training=MLP_BASELINE,
-    program=mlp_evaluated,
-    stream=mlp_test_stream,
+    example=mlp_example,
+    mapped=MLP_MAPPED,
+    batch=MLP_TEST_BATCH,
+    reduce=log_accuracy() >> masked_mean(),
+    weights=MLP_WEIGHTS,
+    to_reset=MLP_CARRIED,
+    own=MLP_OWN,
+    sets=(
+        WholeSet(stream=mlp_train_stream, size=MLP_TRAIN_POOL),
+        WholeSet(stream=mlp_validation_stream, size=MLP_VALIDATION_POOL),
+        WholeSet(stream=mlp_test_stream, size=MLP_TEST_POOL),
+    ),
 )
 MLP_BASELINE_TRIAL = Trial(
     training=MLP_BASELINE,
-    evaluation=MLP_BASELINE_EVALUATION,
+    evaluations=MLP_BASELINE_EVALUATIONS,
 )

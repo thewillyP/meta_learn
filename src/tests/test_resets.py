@@ -6,7 +6,7 @@ from pyrsistent import pmap
 from meta_learn_lib.blocks.classifiers import classifier
 from meta_learn_lib.blocks.labels import Integers
 from meta_learn_lib.blocks.readouts import linear_readout
-from meta_learn_lib.blocks.setups import whole_pool_test
+from meta_learn_lib.blocks.setups import pooled_pass
 from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.record import names
 from meta_learn_lib.environment.reset_schedule import Always, Flagged, ResetSchedule
@@ -101,16 +101,17 @@ def test_a_test_pass_over_many_batches_starts_every_batch_fresh_and_equals_one_b
         label_mask=-1.0,
         labels=Integers(),
     )
-    program = whole_pool_test(
+    one_batch = pooled_pass(
         example=example,
         mapped=PER_EXAMPLE,
         batch=BATCH,
-        batches=batches,
         reduce=fst() >> masked_mean(),
         weights=WEIGHTS,
         to_reset=CARRIED,
         own=PER_EXAMPLE | {"resets", "loss"},
+        prefix="test_",
     )
+    program = one_batch.scan(to_scan=frozenset({"test_x", "test_y"}), length=batches) >> last()
     parameters, state = started(program)
     data = random_batches(name="test_", leading=(batches,), number=1)
     value, _ = value_and_gradient(program, parameters, state, data)

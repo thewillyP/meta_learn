@@ -57,7 +57,7 @@ class Experiment[Y]:
 @dataclass(frozen=True)
 class Trial[Y, Z]:
     training: Experiment[Y]
-    evaluation: Experiment[Z]
+    evaluations: tuple[Experiment[Z], ...]
 
 
 def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging) -> Env:
@@ -204,7 +204,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     return reached.state
 
 
-def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> Scalars:
+def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> tuple[Env, Scalars]:
     def under(prefix: str) -> Logging:
         def scalars(table: Scalars) -> None:
             logging.scalars(replace(table, values={prefix + label: column for label, column in table.values.items()}))
@@ -221,14 +221,11 @@ def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> Sc
         tables.append(table)
         per_step.scalars(table)
 
-    run(
-        replace(experiment, log_every=1),
+    still_trained = run(
+        replace(experiment, log_every=experiment.calls * experiment.steps_per_call),
         StartingFrom(state=trained),
         Logging(scalars=keep_and_pass_on, picture=per_step.picture, flush=logging.flush),
     )
-    means = Scalars(
-        iterations=tables[-1].iterations[-1:],
-        values={label: np.array([np.nanmean([table.values[label] for table in tables])]) for label in tables[0].values},
-    )
-    under("eval_accumulated/").scalars(means)
-    return means
+    at_the_end = tables[-1]
+    under("eval_accumulated/").scalars(at_the_end)
+    return still_trained, at_the_end

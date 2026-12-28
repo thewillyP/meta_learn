@@ -54,7 +54,8 @@ def main(config: DictConfig) -> None:
     settings = OmegaConf.to_yaml(config, resolve=True)
     with logging_to(trial.training.logs, run_id, trial.training.log_title, settings) as logging:
         trained = run(trial.training, checkpoints, logging)
-        evaluate(trial.evaluation, trained, logging)
+        for evaluation in trial.evaluations:
+            trained, _ = evaluate(evaluation, trained, logging)
 
 
 if __name__ == "__main__":

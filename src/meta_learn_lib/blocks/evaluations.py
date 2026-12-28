@@ -1,23 +1,49 @@
-from dataclasses import replace
+import math
+from dataclasses import dataclass, replace
+import jax
 
 from ..data.streams import DataStream
 from ..language.term import Term
 from ..runner.run import Experiment
-from .names import TEST_LOSS
+from .setups import pooled_pass
 
 
-def evaluated_once[Y, Z](
+@dataclass(frozen=True)
+class WholeSet:
+    stream: DataStream
+    size: int
+
+
+def evaluated_once[Y](
     training: Experiment[Y],
-    program: Term[tuple[()], Z],
-    stream: DataStream,
-) -> Experiment[Z]:
-    return replace(
-        training,
-        program=program,
-        streams=(stream,),
-        steps_per_call=1,
-        calls=1,
-        must_stay_finite=frozenset({TEST_LOSS}),
-        checkpoints_per_run=0,
-        samplers=(),
-    )
+    example: Term[tuple[()], tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]],
+    mapped: frozenset[str],
+    batch: int,
+    reduce: Term[tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]], jax.Array],
+    weights: frozenset[str],
+    to_reset: frozenset[str],
+    own: frozenset[str],
+    sets: tuple[WholeSet, ...],
+) -> tuple[Experiment[jax.Array], ...]:
+    def over(whole: WholeSet) -> Experiment[jax.Array]:
+        return replace(
+            training,
+            program=pooled_pass(
+                example=example,
+                mapped=mapped,
+                batch=batch,
+                reduce=reduce,
+                weights=weights,
+                to_reset=to_reset,
+                own=own,
+                prefix=whole.stream.prefix,
+            ),
+            streams=(whole.stream,),
+            steps_per_call=1,
+            calls=math.ceil(whole.size / batch),
+            must_stay_finite=frozenset(),
+            checkpoints_per_run=0,
+            samplers=(),
+        )
+
+    return tuple(over(whole) for whole in sets)

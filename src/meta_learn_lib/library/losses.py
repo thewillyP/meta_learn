@@ -7,12 +7,13 @@ from pyrsistent import pmap
 
 from ..backend.autodiff import R, autodiff
 from ..category.lib_types import Proxy
-from ..category.writer import pure, tell
+from ..category.writer import Writer, pure, tell
 from ..choices.priors import GaussianPrior, Prior, log_density
 from ..choices.reductions import Reduction, counter
-from ..environment.env import Env
-from ..language.term import Lift
-from ..lib_types import SCALAR
+from ..environment.env import Env, Log, Par, St
+from ..environment.origin import Origin
+from ..language.term import Cell, Lift
+from ..lib_types import PRNG, SCALAR
 
 
 def masked_sum(
@@ -152,3 +153,20 @@ def log_labeled_mean(name: str) -> Lift[tuple[jax.Array, jax.Array], tuple[jax.A
         return pure(Proxy[Env](), sums_and_counts)
 
     return Lift(autodiff(mean_and_label_count))
+
+
+def running_total(name: str) -> Cell[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]:
+    def step(
+        p: Par,
+        s: St,
+        sums_and_counts: tuple[jax.Array, jax.Array],
+    ) -> Writer[Log, tuple[St, tuple[jax.Array, jax.Array]]]:
+        sums, counts = sums_and_counts
+        so_far = s.arrays[name] + jnp.stack([jnp.sum(sums), jnp.sum(counts)])
+        total, seen = so_far
+        return pure(Proxy[Log](), (Env.arrays[name].set(s, so_far), (total, seen)))
+
+    def start(p: Par, key: Callable[[str], PRNG]) -> St:
+        return Env(arrays=pmap({name: jnp.zeros(2)}))
+
+    return Cell(step, Origin(lambda key: Env(), start))

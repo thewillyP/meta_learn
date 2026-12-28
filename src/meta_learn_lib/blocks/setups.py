@@ -9,12 +9,12 @@ from ..environment.shared_gradient import SharedGradient, SummedInside
 from ..language.layout import layout
 from ..language.term import Term
 from ..library.layers import observed
-from ..library.losses import log_labeled_mean, masked_mean
+from ..library.losses import log_labeled_mean, masked_mean, running_total
 from ..library.validation import validation
 from ..library.wiring import drop, log, seed
 from ..utility.util import prefixed
 from .inner_steps import InnerSteps, Once, Repeated
-from .names import LOSS, RESETS, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
+from .names import FIRST_TOTAL, LOSS, RESETS, SECOND_TOTAL, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
 
 
 def batched_loss[X, Y](
@@ -48,31 +48,33 @@ def held_out_pass[X, Y](
     )
 
 
-def pooled_pass[X, Y](
-    body: Term[X, Y],
-    batches: int,
-    reduce: Term[Y, jax.Array],
-    trained: tuple[frozenset[str], Start],
+def pooled_pass[X](
+    example: Term[X, tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]],
+    mapped: frozenset[str],
+    batch: int,
+    reduce: Term[tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]], jax.Array],
+    weights: frozenset[str],
     to_reset: frozenset[str],
-    prng: str,
     own: frozenset[str],
     prefix: str,
 ) -> Term[X, jax.Array]:
     return (
         validation(
-            body=body,
-            trained=trained,
+            body=example.batch(
+                to_map=mapped,
+                size=batch,
+                shared_gradient=SummedInside(),
+            ),
+            trained=(weights, Fresh()),
             to_reset=to_reset,
-            prng=prng,
-        ).scan(
-            to_scan=frozenset(layout(body)),
-            length=batches,
+            prng=RESETS,
         )
+        >> (running_total(FIRST_TOTAL) @ running_total(SECOND_TOTAL))
         >> reduce
         >> log(LOSS)
     ).rename(
         prefixed(
-            names=own,
+            names=own | {FIRST_TOTAL, SECOND_TOTAL},
             prefix=prefix,
         )
     )
@@ -209,29 +211,3 @@ def oho(
 
 def windowed_loss[X](losses: Term[X, tuple[jax.Array, jax.Array]]) -> Term[X, jax.Array]:
     return losses >> log_labeled_mean(LOSS) >> masked_mean()
-
-
-def whole_pool_test[X, Y](
-    example: Term[X, Y],
-    mapped: frozenset[str],
-    batch: int,
-    batches: int,
-    reduce: Term[Y, jax.Array],
-    weights: frozenset[str],
-    to_reset: frozenset[str],
-    own: frozenset[str],
-) -> Term[X, jax.Array]:
-    return pooled_pass(
-        body=example.batch(
-            to_map=mapped,
-            size=batch,
-            shared_gradient=SummedInside(),
-        ),
-        batches=batches,
-        reduce=reduce,
-        trained=(weights, Fresh()),
-        to_reset=to_reset,
-        prng=RESETS,
-        own=own,
-        prefix=TEST_PREFIX,
-    )

@@ -2,7 +2,7 @@ from .blocks.classifiers import classifier, log_accuracy
 from .blocks.inner_steps import Once, Repeated
 from .blocks.labels import Integers, Probabilities
 from .blocks.readouts import linear_readout
-from .blocks.setups import baseline, batched_loss, held_out_pass, oho, pooled_pass, whole_pool_test, windowed_loss
+from .blocks.setups import baseline, batched_loss, held_out_pass, oho, pooled_pass, windowed_loss
 from .category.lib_types import Proxy
 from .category.writer import Writer, pure, tell
 from .choices.activations import Relu, Sigmoid, Softmax, Tanh, activation
@@ -69,6 +69,7 @@ from .library.losses import (
     kl_sampled,
     log_labeled_mean,
     masked_mean,
+    running_total,
     squared_error,
 )
 from .library.optimizers import (
@@ -263,6 +264,7 @@ __all__ = [
     "rnn",
     "rtrl",
     "run_once",
+    "running_total",
     "seed",
     "sgd",
     "sgd_normalized",
@@ -279,7 +281,6 @@ __all__ = [
     "uniform_unit",
     "uoro",
     "weighted",
-    "whole_pool_test",
     "windowed_loss",
     "without_keys",
 ]

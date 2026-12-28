@@ -1,4 +1,5 @@
 import gc
+import tracemalloc
 from collections.abc import Mapping
 from dataclasses import replace
 import equinox as eqx
@@ -8,18 +9,23 @@ import numpy as np
 from pyrsistent import pmap
 
 from meta_learn_lib.blocks.classifiers import classifier, log_accuracy
+from meta_learn_lib.blocks.evaluations import WholeSet, evaluated_once
 from meta_learn_lib.blocks.labels import Integers
-from meta_learn_lib.blocks.readouts import linear_readout
+from meta_learn_lib.blocks.names import PASS_OWN
+from meta_learn_lib.blocks.readouts import READOUT_WEIGHTS, linear_readout
 from meta_learn_lib.blocks.setups import held_out_pass, windowed_loss
 from meta_learn_lib.choices.initializers import Constant
 from meta_learn_lib.choices.starters import Fresh
-from meta_learn_lib.data.pools import Given
+from meta_learn_lib.data.datasets import ArrayFiles
+from meta_learn_lib.data.pools import ExamplesWhenNeeded, Given
 from meta_learn_lib.data.streams import DataStream, FromRun
 from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.library.optimizers import sgd
-from meta_learn_lib.lib_types import PRNG
+from meta_learn_lib.lib_types import BIAS, PRNG
+from meta_learn_lib.library.layers import source
+from meta_learn_lib.library.losses import masked_mean
 from meta_learn_lib.library.wiring import drop, last, log
 from meta_learn_lib.logs.lib_types import Logging, Picture
 from meta_learn_lib.reports.reports import PlotReporter
@@ -211,10 +217,66 @@ def test_the_final_evaluation_does_not_depend_on_how_often_training_logs():
     def final_loss(log_every: int) -> np.ndarray:
         given = replace(experiment, calls=1, log_every=log_every)
         quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
-        return evaluate(given, run(given, NoCheckpoints(), quiet), quiet).values["loss"]
+        _, final = evaluate(given, run(given, NoCheckpoints(), quiet), quiet)
+        return final.values["loss"]
 
     assert np.isfinite(final_loss(1)).all()
     assert np.array_equal(final_loss(1), final_loss(10))
+
+
+def test_final_evaluations_read_a_big_file_batch_by_batch_and_are_exact(tmp_path):
+    pixels, batch, last_batch = 1_000, 1_000, 50
+    labels = np.concatenate([np.zeros(25 * batch, int), np.ones(last_batch, int)])
+    images = np.lib.format.open_memmap(
+        tmp_path / "x.npy",
+        mode="w+",
+        dtype=np.float32,
+        shape=(len(labels), pixels),
+    )
+    images.flush()
+    file_size = images.nbytes
+    del images
+    np.save(tmp_path / "y.npy", labels)
+    first = DataStream(
+        pool=ExamplesWhenNeeded(dataset=ArrayFiles(files=("x.npy", "y.npy")), names=("x", "y")),
+        prefix="val_",
+        shuffle=False,
+        padding={"x": 0.0, "y": -1.0},
+        picking=(),
+        seed=FromRun(),
+    )
+    evaluations = evaluated_once(
+        training=replace(experiment, root=str(tmp_path)),
+        example=classifier(
+            features=source("x", (pixels,)),
+            readout=linear_readout(n_in=pixels, classes=CLASSES),
+            target="y",
+            label_mask=-1.0,
+            labels=Integers(),
+        ),
+        mapped=frozenset({"x", "y"}),
+        batch=batch,
+        reduce=log_accuracy() >> masked_mean(),
+        weights=READOUT_WEIGHTS,
+        to_reset=frozenset(),
+        own=frozenset({"x", "y"}) | PASS_OWN,
+        sets=(
+            WholeSet(stream=first, size=len(labels)),
+            WholeSet(stream=replace(first, prefix="test_"), size=len(labels)),
+        ),
+    )
+    logits = np.array([2.0, 0.0, 0.0])
+    losses = np.log(np.exp(logits).sum()) - logits[labels]
+    weights = Env(biases=pmap({"c": BIAS(jnp.asarray(logits))}))
+    quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
+    for evaluation, prefix in zip(evaluations, ("val_", "test_"), strict=True):
+        tracemalloc.start()
+        weights, final = evaluate(evaluation, weights, quiet)
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert np.allclose(final.values[prefix + "loss"], losses.mean(), rtol=1e-12)
+        assert np.allclose(final.values[prefix + "accuracy"], np.mean(labels == 0), rtol=1e-12)
+        assert peak < file_size / 3
 
 
 def logged_with(changed: dict[str, np.ndarray]) -> list[Mapping[str, np.ndarray]]:
