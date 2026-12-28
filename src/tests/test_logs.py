@@ -1,3 +1,4 @@
+import shutil
 import numpy as np
 from upath import UPath
 
@@ -27,3 +28,15 @@ def test_a_log_in_a_far_place_goes_on_from_the_last_checkpoint_when_the_machine_
     _, (loss,) = hdf5_curves(str(log))
     assert loss.iterations.tolist() == [1, 2, 3, 4, 5, 6]
     assert loss.values.tolist() == [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+
+
+def test_a_job_killed_before_its_first_number_can_start_again(tmp_path):
+    left_by_the_killed_job = tmp_path / "left" / "metrics_run.h5"
+    left_by_the_killed_job.parent.mkdir()
+    with logging_to((Hdf5Log(directory=str(tmp_path)),), "run", "train"):
+        shutil.copy(tmp_path / "metrics_run.h5", left_by_the_killed_job)
+    with logging_to((Hdf5Log(directory=str(left_by_the_killed_job.parent)),), "run", "train") as restarted:
+        restarted.scalars(Scalars(iterations=np.array([1, 2]), values={"loss": np.array([5.0, 4.0])}))
+
+    _, (loss,) = hdf5_curves(str(left_by_the_killed_job))
+    assert (loss.iterations.tolist(), loss.values.tolist()) == ([1, 2], [5.0, 4.0])

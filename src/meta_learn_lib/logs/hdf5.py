@@ -24,6 +24,7 @@ def hdf5_sink(place: UPath, run_id: str, title: str) -> Generator[Logging]:
     with saved_at(place) as (path, save), h5py.File(path, "a") as file:
         file.attrs["task_id"] = run_id
         file.attrs.setdefault("created", datetime.now().isoformat())
+        file.flush()
 
         def growing(name: str, dtype: type, blank: float) -> h5py.Dataset:
             if name not in file:
