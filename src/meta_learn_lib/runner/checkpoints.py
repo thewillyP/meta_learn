@@ -1,7 +1,4 @@
 import json
-import os
-import shutil
-import tempfile
 from dataclasses import dataclass, replace
 from typing import overload
 import clearml
@@ -9,6 +6,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 from plum import dispatch
+from upath import UPath
 
 from ..environment.env import Env
 from ..environment.record import names, restrict_keys
@@ -78,6 +76,21 @@ def data_to_keys(state: Env, like: Env) -> Env:
     return jax.tree.map(convert, state, like)
 
 
+def checkpoint_file(place: FileCheckpoints) -> UPath:
+    return UPath(place.directory) / "checkpoint.eqx"
+
+
+def loaded(file: UPath, start_shapes: Env) -> Checkpoint:
+    with file.open("rb") as source:
+        metadata = json.loads(source.readline())
+        saved = eqx.tree_deserialise_leaves(source, like=eqx.filter_eval_shape(keys_to_data, start_shapes))
+    return Checkpoint(
+        state=data_to_keys(saved, start_shapes),
+        loader_position=metadata["loader_position"],
+        calls_done=metadata["calls_done"],
+    )
+
+
 @overload
 def save(place: NoCheckpoints, checkpoint: Checkpoint) -> None:
     return None
@@ -85,14 +98,14 @@ def save(place: NoCheckpoints, checkpoint: Checkpoint) -> None:
 
 @overload
 def save(place: FileCheckpoints, checkpoint: Checkpoint) -> None:
-    os.makedirs(place.directory, exist_ok=True)
-    state_path = os.path.join(place.directory, "checkpoint.eqx")
-    metadata_path = os.path.join(place.directory, "metadata.json")
-    eqx.tree_serialise_leaves(state_path + ".tmp", keys_to_data(checkpoint.state))
-    with open(metadata_path + ".tmp", "w") as file:
-        json.dump({"calls_done": checkpoint.calls_done, "loader_position": checkpoint.loader_position}, file)
-    os.replace(state_path + ".tmp", state_path)
-    os.replace(metadata_path + ".tmp", metadata_path)
+    file = checkpoint_file(place)
+    unfinished = file.with_name("checkpoint.eqx.tmp")
+    metadata = {"calls_done": checkpoint.calls_done, "loader_position": checkpoint.loader_position}
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with unfinished.open("wb") as target:
+        target.write(json.dumps(metadata).encode() + b"\n")
+        eqx.tree_serialise_leaves(target, keys_to_data(checkpoint.state))
+    file.fs.mv(unfinished.path, file.path)
 
 
 @overload
@@ -105,7 +118,7 @@ def save(place: ClearmlCheckpoints, checkpoint: Checkpoint) -> None:
     save(place.files, checkpoint)
     place.task.upload_artifact(
         name=place.artifact,
-        artifact_object=place.files.directory,
+        artifact_object=str(checkpoint_file(place.files)),
         wait_on_upload=True,
     )
 
@@ -127,18 +140,8 @@ def latest(place: NoCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Checkp
 
 @overload
 def latest(place: FileCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
-    state_path = os.path.join(place.directory, "checkpoint.eqx")
-    metadata_path = os.path.join(place.directory, "metadata.json")
-    if not os.path.exists(state_path) or not os.path.exists(metadata_path):
-        return fresh
-    saved = eqx.tree_deserialise_leaves(state_path, like=eqx.filter_eval_shape(keys_to_data, start_shapes))
-    with open(metadata_path) as file:
-        metadata = json.load(file)
-    return Checkpoint(
-        state=data_to_keys(saved, start_shapes),
-        loader_position=metadata["loader_position"],
-        calls_done=metadata["calls_done"],
-    )
+    file = checkpoint_file(place)
+    return loaded(file, start_shapes) if file.exists() else fresh
 
 
 @overload
@@ -148,26 +151,24 @@ def latest(place: StartingFrom, start_shapes: Env, fresh: Checkpoint) -> Checkpo
 
 @overload
 def latest(place: ClearmlCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
-    def unpacked(task: clearml.Task, artifact: str, folder: str) -> Checkpoint:
-        archive = task.artifacts[artifact].get_local_copy(
+    def downloaded(task: clearml.Task, artifact: str) -> Checkpoint:
+        copy = task.artifacts[artifact].get_local_copy(
             extract_archive=False,
             raise_on_error=True,
             force_download=True,
         )
-        shutil.unpack_archive(archive, folder)
-        return latest(FileCheckpoints(directory=folder), start_shapes, fresh)
+        return loaded(UPath(copy), start_shapes)
 
-    on_disk = latest(place.files, start_shapes, fresh)
-    if on_disk is not fresh:
-        return on_disk
+    kept = latest(place.files, start_shapes, fresh)
+    if kept is not fresh:
+        return kept
     if place.artifact in place.task.artifacts:
-        return unpacked(place.task, place.artifact, place.files.directory)
+        return downloaded(place.task, place.artifact)
     match place.first_start:
         case FromScratch():
             return fresh
         case FromTask(task, artifact):
-            with tempfile.TemporaryDirectory() as folder:
-                return replace(fresh, state=unpacked(task, artifact, folder).state)
+            return replace(fresh, state=downloaded(task, artifact).state)
 
 
 @overload

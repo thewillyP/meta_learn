@@ -2,7 +2,9 @@ import gc
 from dataclasses import replace
 import equinox as eqx
 import jax
+import jax.numpy as jnp
 import numpy as np
+from pyrsistent import pmap
 
 from meta_learn_lib.blocks.setups import held_out_pass
 from meta_learn_lib.choices.initializers import Constant
@@ -13,10 +15,19 @@ from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.library.optimizers import sgd
+from meta_learn_lib.lib_types import PRNG
 from meta_learn_lib.library.wiring import drop, log
 from meta_learn_lib.logs.lib_types import Logging, Picture
 from meta_learn_lib.reports.reports import PlotReporter
-from meta_learn_lib.runner.checkpoints import Checkpoints, FileCheckpoints, NoCheckpoints, keys_to_data
+from meta_learn_lib.runner.checkpoints import (
+    Checkpoint,
+    Checkpoints,
+    FileCheckpoints,
+    NoCheckpoints,
+    keys_to_data,
+    latest,
+    save,
+)
 from meta_learn_lib.runner.run import Experiment, Sampler, evaluate, run
 
 from .small_programs import (
@@ -128,6 +139,19 @@ def test_a_run_that_stops_and_resumes_ends_where_a_straight_run_ends(tmp_path):
     assert (len(first_calls), len(last_calls)) == (3, 3)
     assert eqx.tree_equal(straight, resumed)
     assert not eqx.tree_equal(straight, halfway)
+
+
+def test_a_checkpoint_in_a_far_place_comes_back_whole():
+    def started() -> Env:
+        return Env(arrays=pmap({"w": jnp.arange(6.0).reshape(2, 3)}), prngs=pmap({"key": PRNG(jax.random.key(7))}))
+
+    place = FileCheckpoints(directory="memory://bucket/checkpoints/run")
+    fresh = Checkpoint(state=started(), loader_position={}, calls_done=0)
+    assert latest(place, eqx.filter_eval_shape(started), fresh) is fresh
+    save(place, Checkpoint(state=started(), loader_position={"next": 5}, calls_done=3))
+    back = latest(place, eqx.filter_eval_shape(started), fresh)
+    assert eqx.tree_equal(keys_to_data(back.state), keys_to_data(started()))
+    assert (back.loader_position, back.calls_done) == ({"next": 5}, 3)
 
 
 def test_a_sampler_neither_changes_training_nor_holds_weights_of_its_own():
