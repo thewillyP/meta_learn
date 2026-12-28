@@ -37,6 +37,7 @@ from meta_learn_lib.library.optimizers import *
 from meta_learn_lib.library.reparametrizations import *
 from meta_learn_lib.library.wiring import *
 from meta_learn_lib.logs.logs import *
+from meta_learn_lib.logs.storage import Amazon, Disk, R2
 from meta_learn_lib.reports.disentanglement import *
 from meta_learn_lib.runner.run import *
 
@@ -45,6 +46,7 @@ UNLABELED_MASK = -100.0
 SCRATCH = "${oc.env:SCRATCH}"
 DATA_ROOT = "${SCRATCH}/datasets/data"
 LOG_ROOT = "${SCRATCH}/offline_logs"
+LOG_SERVER = Disk()
 CHECKPOINT_ROOT = "${SCRATCH}/datasets/checkpoints"
 CHECKPOINTS_PER_RUN = 0
 PICTURES_PER_RUN = 5
@@ -234,8 +236,8 @@ OHO_RNN32 = Experiment(
     log_every=1,
     log_title="train",
     logs=(
-        Hdf5Log(directory=LOG_ROOT),
-        PointsLog(directory=LOG_ROOT),
+        Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),
+        PointsLog(directory=LOG_ROOT, server=LOG_SERVER),
     ),
     samplers=(
         row_trace_sampler(
@@ -384,8 +386,8 @@ VAE_BASELINE = Experiment(
     log_every=1,
     log_title="vae_baseline",
     logs=(
-        Hdf5Log(directory=LOG_ROOT),
-        PointsLog(directory=LOG_ROOT),
+        Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),
+        PointsLog(directory=LOG_ROOT, server=LOG_SERVER),
     ),
     samplers=(
         vae_prior_sampler(
@@ -1221,7 +1223,7 @@ MEMSCAN_TINY = Experiment(
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="no_oho",
-    logs=(Hdf5Log(directory=LOG_ROOT),),
+    logs=(Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),),
     samplers=(),
 )
 MEMSCAN_TINY_EVALUATION = evaluated_once(
@@ -1367,8 +1369,8 @@ DELAY_ADD_ONLINE = Experiment(
     log_every=1,
     log_title="train",
     logs=(
-        Hdf5Log(directory=LOG_ROOT),
-        PointsLog(directory=LOG_ROOT),
+        Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),
+        PointsLog(directory=LOG_ROOT, server=LOG_SERVER),
     ),
     samplers=(),
 )
@@ -1533,8 +1535,8 @@ DELAY_ADD_SEQUENCES = Experiment(
     log_every=1,
     log_title="train",
     logs=(
-        Hdf5Log(directory=LOG_ROOT),
-        PointsLog(directory=LOG_ROOT),
+        Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),
+        PointsLog(directory=LOG_ROOT, server=LOG_SERVER),
     ),
     samplers=(),
 )
@@ -1673,8 +1675,8 @@ MLP_BASELINE = Experiment(
     log_every=1,
     log_title="mlp_baseline",
     logs=(
-        Hdf5Log(directory=LOG_ROOT),
-        PointsLog(directory=LOG_ROOT),
+        Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),
+        PointsLog(directory=LOG_ROOT, server=LOG_SERVER),
     ),
     samplers=(),
 )

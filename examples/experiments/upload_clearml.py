@@ -17,6 +17,7 @@ from meta_learn_lib.logs.hdf5 import Curve, hdf5_curves
 from meta_learn_lib.logs.lib_types import Picture
 from meta_learn_lib.logs.logs import ClearmlLog
 from meta_learn_lib.logs.points import saved_pictures
+from meta_learn_lib.logs.storage import Amazon, Disk, R2, path_on
 
 
 @dataclass
@@ -57,11 +58,14 @@ store = ConfigStore.instance()
 store.store(group="mode", name="task_ids", node=TaskIds(ids=MISSING))
 store.store(group="mode", name="watch", node=Watch(every_minutes=5.0, skip=[]))
 store.store(group="mode", name="into_task", node=IntoTask(file=MISSING, task=MISSING))
+for server, kind in {"disk": Disk, "r2": R2, "amazon": Amazon}.items():
+    store.store(group="log_server", name=server, node=kind)
 store.store(
     name="upload",
     node={
         "defaults": [
             {"mode": "???"},
+            {"log_server": "disk"},
             {"override hydra/job_logging": "disabled"},
             {"override hydra/hydra_logging": "disabled"},
             "_self_",
@@ -170,7 +174,8 @@ def main(config: DictConfig) -> None:
 
     client = APIClient()
     upload = config.upload
-    log_dir = UPath(upload.log_dir)
+    log_server = OmegaConf.to_object(config.log_server)
+    log_dir = path_on(log_server, upload.log_dir)
     marker_dir = Path(upload.marker_dir)
     marker_dir.mkdir(parents=True, exist_ok=True)
 
@@ -180,11 +185,11 @@ def main(config: DictConfig) -> None:
     def send_file(path: UPath, into: str | None) -> str:
         match path.name.partition("_")[0]:
             case "points":
-                run_id, pictures = saved_pictures(str(path))
+                run_id, pictures = saved_pictures(path)
                 task_id = run_id if into is None else into
                 return f"{send_pictures(pictures, task_id)} pictures of run {run_id} to task {task_id}"
             case _:
-                run_id, curves = hdf5_curves(str(path))
+                run_id, curves = hdf5_curves(path)
                 task_id = run_id if into is None else into
                 sent = send_curves(
                     curves=curves,
@@ -208,7 +213,7 @@ def main(config: DictConfig) -> None:
             )
             print("\n".join(uploaded))
         case IntoTask(file, task):
-            print(f"{Path(file).name}: {send_file(UPath(file), task)}")
+            print(f"{Path(file).name}: {send_file(path_on(log_server, file), task)}")
         case Watch(every_minutes, skip):
             while True:
                 try:

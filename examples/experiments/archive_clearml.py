@@ -1,4 +1,3 @@
-import os
 import tarfile
 import tempfile
 import time
@@ -13,6 +12,7 @@ from s3fs import S3FileSystem
 from upath import UPath
 
 from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, AwsParams, SlurmParams
+from meta_learn_lib.logs.storage import Amazon, Disk, R2, path_on
 
 
 @dataclass
@@ -63,11 +63,16 @@ store.store(
         "slurm": SlurmParams(options="--time=60:00:00 --cpus-per-task=1 --mem=4G"),
     },
 )
+for server, kind in {"disk": Disk, "r2": R2, "amazon": Amazon}.items():
+    store.store(group="log_server", name=server, node=kind)
+    store.store(group="archive_server", name=server, node=kind)
 store.store(
     name="archive",
     node={
         "defaults": [
             {"mode": "???"},
+            {"log_server": "disk"},
+            {"archive_server": "amazon"},
             {"override hydra/job_logging": "disabled"},
             {"override hydra/hydra_logging": "disabled"},
             "_self_",
@@ -171,15 +176,10 @@ def main(config: DictConfig) -> None:
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)
 
-    place = UPath(
-        config.archive.place,
-        endpoint_url="https://s3.amazonaws.com",
-        key=os.environ.get("AWS_ACCESS_KEY_ID"),
-        secret=os.environ.get("AWS_SECRET_ACCESS_KEY"),
-    )
+    place = path_on(OmegaConf.to_object(config.archive_server), config.archive.place)
     match OmegaConf.to_object(config.mode):
         case Pack(folder):
-            sweep = UPath(folder)
+            sweep = path_on(OmegaConf.to_object(config.log_server), folder)
             tar = place / f"{sweep.name}.tar.gz"
             sizes = pack(sweep, tar, config.archive.storage_class)
             (place / f"{sweep.name}.files.txt").write_text("".join(f"{size} {name}\n" for name, size in sizes.items()))

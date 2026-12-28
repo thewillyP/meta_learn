@@ -67,8 +67,8 @@ def hdf5_sink(place: UPath, run_id: str, title: str, settings: str) -> Generator
         yield Logging(scalars=write, picture=lambda picture: None, flush=flush)
 
 
-def hdf5_curves(path: str) -> tuple[str, list[Curve]]:
-    with UPath(path).open("rb") as source, h5py.File(source, "r") as file:
+def hdf5_curves(path: UPath) -> tuple[str, list[Curve]]:
+    with path.open("rb") as source, h5py.File(source, "r") as file:
         names: list[str] = []
         file.visit(names.append)
         labels = [name for name in names if "series" in file[name].attrs]

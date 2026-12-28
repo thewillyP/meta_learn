@@ -39,8 +39,8 @@ def points_sink(place: UPath, run_id: str) -> Generator[Logging]:
         yield Logging(scalars=lambda table: None, picture=write, flush=flush)
 
 
-def saved_pictures(path: str) -> tuple[str, list[Picture]]:
+def saved_pictures(path: UPath) -> tuple[str, list[Picture]]:
     converter = picture_converter()
-    with UPath(path).open("rb") as source, h5py.File(source, "r") as file:
+    with path.open("rb") as source, h5py.File(source, "r") as file:
         pictures = [converter.structure(h5io.read_hdf5(file, title=name), Picture) for name in file]
         return str(file.attrs["task_id"]), sorted(pictures, key=lambda picture: picture.iteration)

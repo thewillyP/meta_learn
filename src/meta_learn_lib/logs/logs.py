@@ -14,7 +14,7 @@ from ..reports.drawings import pixels_of
 from .hdf5 import hdf5_sink
 from .lib_types import Logging, Picture, Scalars
 from .points import points_sink
-from .storage import saved_at
+from .storage import Server, path_on, saved_at
 
 
 @dataclass(frozen=True)
@@ -28,21 +28,25 @@ class ConsoleLog(LogTo): ...
 @dataclass(frozen=True)
 class SqliteLog(LogTo):
     directory: str
+    server: Server
 
 
 @dataclass(frozen=True)
 class Hdf5Log(LogTo):
     directory: str
+    server: Server
 
 
 @dataclass(frozen=True)
 class PointsLog(LogTo):
     directory: str
+    server: Server
 
 
 @dataclass(frozen=True)
 class MatplotlibLog(LogTo):
     directory: str
+    server: Server
 
 
 @dataclass(frozen=True)
@@ -196,22 +200,22 @@ def opened(kind: ClearmlLog, run_id: str, title: str, settings: str) -> contextl
 
 @overload
 def opened(kind: SqliteLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
-    return sqlite_sink(UPath(kind.directory) / f"metrics_{run_id}.sqlite", run_id, title, settings)
+    return sqlite_sink(path_on(kind.server, kind.directory) / f"metrics_{run_id}.sqlite", run_id, title, settings)
 
 
 @overload
 def opened(kind: Hdf5Log, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
-    return hdf5_sink(UPath(kind.directory) / f"metrics_{run_id}.h5", run_id, title, settings)
+    return hdf5_sink(path_on(kind.server, kind.directory) / f"metrics_{run_id}.h5", run_id, title, settings)
 
 
 @overload
 def opened(kind: PointsLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
-    return points_sink(UPath(kind.directory) / f"points_{run_id}.h5", run_id)
+    return points_sink(path_on(kind.server, kind.directory) / f"points_{run_id}.h5", run_id)
 
 
 @overload
 def opened(kind: MatplotlibLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
-    return matplotlib_sink(UPath(kind.directory) / f"images_{run_id}")
+    return matplotlib_sink(path_on(kind.server, kind.directory) / f"images_{run_id}")
 
 
 @overload

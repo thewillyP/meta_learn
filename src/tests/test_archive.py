@@ -8,7 +8,14 @@ EXPERIMENTS = Path(__file__).parent.parent.parent / "examples" / "experiments"
 
 def archive(folder: Path, *settings: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "archive_clearml.py", f"SCRATCH={folder}", "archive.place=${SCRATCH}/archive", *settings],
+        [
+            sys.executable,
+            "archive_clearml.py",
+            f"SCRATCH={folder}",
+            "archive_server=disk",
+            "archive.place=${SCRATCH}/archive",
+            *settings,
+        ],
         cwd=EXPERIMENTS,
         capture_output=True,
         text=True,
