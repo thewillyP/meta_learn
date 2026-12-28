@@ -1,3 +1,4 @@
+import os
 import tarfile
 import tempfile
 import time
@@ -170,8 +171,12 @@ def main(config: DictConfig) -> None:
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)
 
-    amazons_own = {"endpoint_url": None, "key": None, "secret": None}
-    place = UPath(config.archive.place, **amazons_own)
+    place = UPath(
+        config.archive.place,
+        endpoint_url="https://s3.amazonaws.com",
+        key=os.environ.get("AWS_ACCESS_KEY_ID"),
+        secret=os.environ.get("AWS_SECRET_ACCESS_KEY"),
+    )
     match OmegaConf.to_object(config.mode):
         case Pack(folder):
             sweep = UPath(folder)
