@@ -57,7 +57,7 @@ class Experiment[Y]:
 @dataclass(frozen=True)
 class Evaluation[Y]:
     experiment: Experiment[Y]
-    weights: frozenset[str]
+    own: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -94,9 +94,14 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         return PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"parameters"), experiment.parameter_seed)))
 
     @eqx.filter_jit
-    def init_and_start_without[X, Z](whole: Term[X, Z], key: PRNG, held: frozenset[str]) -> tuple[Env, Env]:
+    def init_and_start_without[X, Z](
+        whole: Term[X, Z],
+        key: PRNG,
+        held_fixed: frozenset[str],
+        held_state: frozenset[str],
+    ) -> tuple[Env, Env]:
         parameters, state = init_and_start(whole, key)
-        return parameters, without_keys(held)(state)
+        return without_keys(held_fixed)(parameters), without_keys(held_state)(state)
 
     calls = iter(loader_of(experiment))
     stream = grain.experimental.ThreadPrefetchDatasetIterator(
@@ -105,11 +110,14 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     )
     whole = looped(experiment)
     start_key = parameter_key(experiment.global_seed)
-    _, start_shapes = eqx.filter_eval_shape(init_and_start, whole, start_key)
+    parameter_shapes, start_shapes = eqx.filter_eval_shape(init_and_start, whole, start_key)
     fresh = Checkpoint(state=Env(), loader_position=stream.get_state(), calls_done=0)
     found = latest(checkpoints, start_shapes, fresh)
-    parameters, missing_state = init_and_start_without(whole, start_key, names(found.state))
-    begin = replace(found, state=keep_left(found.state, missing_state))
+    found_fixed = restrict_keys(names(parameter_shapes) - names(start_shapes))(found.state)
+    found_state = restrict_keys(names(start_shapes))(found.state)
+    missing_fixed, missing_state = init_and_start_without(whole, start_key, names(found_fixed), names(found_state))
+    parameters = keep_left(found_fixed, missing_fixed)
+    begin = replace(found, state=keep_left(found_state, missing_state))
     stream.set_state(begin.loader_position)
     calls.start_prefetch()
     if begin.calls_done > 0:
@@ -142,6 +150,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             own_parameters, own_state = init_and_start_without(
                 sampler_whole,
                 parameter_key(global_seed),
+                frozenset(),
                 training_names,
             )
             return own_parameters, own_state, loader_of(replace(alone, global_seed=global_seed))
@@ -210,7 +219,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     return reached.state
 
 
-def evaluate[Y](evaluation: Evaluation[Y], trained: Env, logging: Logging) -> tuple[Env, Scalars]:
+def evaluate[Y](evaluation: Evaluation[Y], trained: Env, logging: Logging) -> Scalars:
     def under(prefix: str) -> Logging:
         def scalars(table: Scalars) -> None:
             logging.scalars(replace(table, values={prefix + label: column for label, column in table.values.items()}))
@@ -228,11 +237,11 @@ def evaluate[Y](evaluation: Evaluation[Y], trained: Env, logging: Logging) -> tu
         per_step.scalars(table)
 
     experiment = evaluation.experiment
-    still_trained = run(
+    run(
         replace(experiment, log_every=experiment.calls * experiment.steps_per_call),
-        StartingFrom(state=restrict_keys(evaluation.weights)(trained)),
+        StartingFrom(state=without_keys(evaluation.own)(trained)),
         Logging(scalars=keep_and_pass_on, picture=per_step.picture, flush=logging.flush),
     )
     at_the_end = tables[-1]
     under("eval_accumulated/").scalars(at_the_end)
-    return still_trained, at_the_end
+    return at_the_end

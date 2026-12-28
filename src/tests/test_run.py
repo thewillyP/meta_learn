@@ -12,7 +12,7 @@ from meta_learn_lib.blocks.classifiers import classifier, log_accuracy
 from meta_learn_lib.blocks.evaluations import WholeSet, evaluated_once
 from meta_learn_lib.blocks.labels import Integers
 from meta_learn_lib.blocks.names import PASS_OWN
-from meta_learn_lib.blocks.readouts import READOUT_WEIGHTS, linear_readout
+from meta_learn_lib.blocks.readouts import linear_readout
 from meta_learn_lib.blocks.setups import held_out_pass, windowed_loss
 from meta_learn_lib.choices.initializers import Constant
 from meta_learn_lib.choices.starters import Fresh
@@ -20,11 +20,12 @@ from meta_learn_lib.data.datasets import ArrayFiles
 from meta_learn_lib.data.pools import ExamplesWhenNeeded, Given
 from meta_learn_lib.data.streams import DataStream, FromRun
 from meta_learn_lib.environment.env import Env
+from meta_learn_lib.environment.record import keep_left
 from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.library.optimizers import sgd
-from meta_learn_lib.lib_types import BIAS, PRNG
-from meta_learn_lib.library.layers import gaussian_sample, source
+from meta_learn_lib.lib_types import BIAS, PRNG, SCALAR
+from meta_learn_lib.library.layers import gaussian_sample, source, weighted
 from meta_learn_lib.library.losses import masked_mean
 from meta_learn_lib.library.wiring import copy, drop, last, log
 from meta_learn_lib.logs.lib_types import Logging, Picture
@@ -52,6 +53,7 @@ from .small_programs import (
     batched_rnn_loss,
     one_training_step,
     rnn_cell,
+    started,
 )
 
 EXAMPLES = 30
@@ -217,8 +219,8 @@ def test_the_final_evaluation_does_not_depend_on_how_often_training_logs():
     def final_loss(log_every: int) -> np.ndarray:
         given = replace(experiment, calls=1, log_every=log_every)
         quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
-        _, final = evaluate(
-            Evaluation(experiment=given, weights=WEIGHTS),
+        final = evaluate(
+            Evaluation(experiment=given, own=frozenset()),
             run(given, NoCheckpoints(), quiet),
             quiet,
         )
@@ -261,7 +263,6 @@ def test_final_evaluations_read_a_big_file_batch_by_batch_and_are_exact(tmp_path
         mapped=frozenset({"x", "y"}),
         batch=batch,
         reduce=log_accuracy() >> masked_mean(),
-        weights=READOUT_WEIGHTS,
         to_reset=frozenset(),
         own=frozenset({"x", "y"}) | PASS_OWN,
         sets=(
@@ -275,7 +276,7 @@ def test_final_evaluations_read_a_big_file_batch_by_batch_and_are_exact(tmp_path
     quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
     for evaluation, prefix in zip(evaluations, ("val_", "test_"), strict=True):
         tracemalloc.start()
-        weights, final = evaluate(evaluation, weights, quiet)
+        final = evaluate(evaluation, weights, quiet)
         _, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         assert np.allclose(final.values[prefix + "loss"], losses.mean(), rtol=1e-12)
@@ -283,10 +284,12 @@ def test_final_evaluations_read_a_big_file_batch_by_batch_and_are_exact(tmp_path
         assert peak < file_size / 3
 
 
-def test_an_evaluation_takes_only_the_weights_so_its_batch_size_is_free():
+def test_an_evaluation_reads_learned_numbers_by_name_and_keeps_its_own():
     quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
+    without_beta = frozenset({"x", "y", "noise"}) | PASS_OWN
+    training_batch, evaluation_batch = 4, 10
 
-    def evaluation(batch: int) -> Evaluation[jax.Array]:
+    def evaluation(batch: int, own: frozenset[str]) -> Evaluation[jax.Array]:
         (found,) = evaluated_once(
             training=experiment,
             example=classifier(
@@ -298,10 +301,9 @@ def test_an_evaluation_takes_only_the_weights_so_its_batch_size_is_free():
             ),
             mapped=frozenset({"x", "y", "noise"}),
             batch=batch,
-            reduce=log_accuracy() >> masked_mean(),
-            weights=READOUT_WEIGHTS,
+            reduce=log_accuracy() >> masked_mean() >> weighted(("beta", Constant(1.0))),
             to_reset=frozenset(),
-            own=frozenset({"x", "y", "noise"}) | PASS_OWN,
+            own=own,
             sets=(
                 WholeSet(
                     stream=replace(
@@ -316,13 +318,14 @@ def test_an_evaluation_takes_only_the_weights_so_its_batch_size_is_free():
         )
         return found
 
-    def loss_after(earlier_batch: int) -> np.ndarray:
-        left_over, _ = evaluate(evaluation(earlier_batch), Env(), quiet)
-        _, final = evaluate(evaluation(10), left_over, quiet)
-        return final.values["train_loss"]
+    learned, left_over = started(evaluation(training_batch, without_beta).experiment.program)
 
-    assert np.isfinite(loss_after(4)).all()
-    assert np.array_equal(loss_after(4), loss_after(10))
+    def loss_with(beta: float, own: frozenset[str]) -> np.ndarray:
+        trained_state = keep_left(Env.scalars["beta"].set(learned, SCALAR(jnp.asarray(beta))), left_over)
+        return evaluate(evaluation(evaluation_batch, own), trained_state, quiet).values["train_loss"]
+
+    assert np.allclose(loss_with(3.0, without_beta), 3.0 * loss_with(1.0, without_beta), rtol=1e-12)
+    assert np.array_equal(loss_with(3.0, without_beta | {"beta"}), loss_with(1.0, without_beta))
 
 
 def logged_with(changed: dict[str, np.ndarray]) -> list[Mapping[str, np.ndarray]]:

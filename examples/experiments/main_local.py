@@ -55,7 +55,7 @@ def main(config: DictConfig) -> None:
     with logging_to(trial.training.logs, run_id, trial.training.log_title, settings) as logging:
         trained = run(trial.training, checkpoints, logging)
         for evaluation in trial.evaluations:
-            trained, _ = evaluate(evaluation, trained, logging)
+            evaluate(evaluation, trained, logging)
 
 
 if __name__ == "__main__":

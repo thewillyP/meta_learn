@@ -53,28 +53,26 @@ def pooled_pass[X](
     mapped: frozenset[str],
     batch: int,
     reduce: Term[tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]], jax.Array],
-    weights: frozenset[str],
     to_reset: frozenset[str],
     own: frozenset[str],
     prefix: str,
 ) -> Term[X, jax.Array]:
     return (
-        validation(
-            body=example.batch(
-                to_map=mapped,
-                size=batch,
-                shared_gradient=SummedInside(),
-            ),
-            trained=(weights, Fresh()),
+        example.batch(
+            to_map=mapped,
+            size=batch,
+            shared_gradient=SummedInside(),
+        ).reset(
             to_reset=to_reset,
             prng=RESETS,
+            schedule=Always(),
         )
         >> (running_total(FIRST_TOTAL) @ running_total(SECOND_TOTAL))
         >> reduce
         >> log(LOSS)
     ).rename(
         prefixed(
-            names=own | {FIRST_TOTAL, SECOND_TOTAL},
+            names=own,
             prefix=prefix,
         )
     )

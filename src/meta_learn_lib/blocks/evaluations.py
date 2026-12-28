@@ -5,6 +5,7 @@ import jax
 from ..data.streams import DataStream
 from ..language.term import Term
 from ..runner.run import Evaluation, Experiment
+from .names import FIRST_TOTAL, SECOND_TOTAL
 from .setups import pooled_pass
 
 
@@ -20,11 +21,12 @@ def evaluated_once[Y](
     mapped: frozenset[str],
     batch: int,
     reduce: Term[tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]], jax.Array],
-    weights: frozenset[str],
     to_reset: frozenset[str],
     own: frozenset[str],
     sets: tuple[WholeSet, ...],
 ) -> tuple[Evaluation[jax.Array], ...]:
+    own_with_totals = own | {FIRST_TOTAL, SECOND_TOTAL}
+
     def over(whole: WholeSet) -> Evaluation[jax.Array]:
         experiment = replace(
             training,
@@ -33,9 +35,8 @@ def evaluated_once[Y](
                 mapped=mapped,
                 batch=batch,
                 reduce=reduce,
-                weights=weights,
                 to_reset=to_reset,
-                own=own,
+                own=own_with_totals,
                 prefix=whole.stream.prefix,
             ),
             streams=(whole.stream,),
@@ -45,6 +46,7 @@ def evaluated_once[Y](
             checkpoints_per_run=0,
             samplers=(),
         )
-        return Evaluation(experiment=experiment, weights=weights)
+        own_here = frozenset(whole.stream.prefix + name for name in own_with_totals)
+        return Evaluation(experiment=experiment, own=own_here)
 
     return tuple(over(whole) for whole in sets)

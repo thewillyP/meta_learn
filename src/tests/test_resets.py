@@ -26,7 +26,6 @@ from .small_programs import (
     INPUTS,
     PER_EXAMPLE,
     TIME,
-    WEIGHTS,
     random_batches,
     rnn_cell,
     started,
@@ -106,7 +105,6 @@ def test_a_test_pass_over_many_batches_starts_every_batch_fresh_and_equals_one_b
         mapped=PER_EXAMPLE,
         batch=BATCH,
         reduce=fst() >> masked_mean(),
-        weights=WEIGHTS,
         to_reset=CARRIED,
         own=PER_EXAMPLE | {"resets", "loss"},
         prefix="test_",
@@ -117,7 +115,7 @@ def test_a_test_pass_over_many_batches_starts_every_batch_fresh_and_equals_one_b
     value, _ = value_and_gradient(program, parameters, state, data)
     x = data.data["test_x"].reshape(batches * BATCH, TIME, INPUTS)
     y = data.data["test_y"].reshape(batches * BATCH)
-    assert jnp.allclose(value, rnn_loss(weights_of(state), x, y), rtol=1e-12)
+    assert jnp.allclose(value, rnn_loss(weights_of(parameters), x, y), rtol=1e-12)
 
 
 def test_a_state_that_is_always_reset_is_not_kept_and_the_rest_is():

@@ -9,7 +9,6 @@ from plum import dispatch
 from upath import UPath
 
 from ..environment.env import Env
-from ..environment.record import names, restrict_keys
 
 
 @dataclass(frozen=True)
@@ -146,7 +145,7 @@ def latest(place: FileCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Chec
 
 @overload
 def latest(place: StartingFrom, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
-    return replace(fresh, state=restrict_keys(names(start_shapes))(place.state))
+    return replace(fresh, state=place.state)
 
 
 @overload
