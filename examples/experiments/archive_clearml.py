@@ -170,7 +170,8 @@ def main(config: DictConfig) -> None:
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)
 
-    place = UPath(config.archive.place)
+    amazons_own = {"endpoint_url": None, "key": None, "secret": None}
+    place = UPath(config.archive.place, **amazons_own)
     match OmegaConf.to_object(config.mode):
         case Pack(folder):
             sweep = UPath(folder)
