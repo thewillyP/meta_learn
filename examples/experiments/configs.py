@@ -1292,6 +1292,7 @@ delay_add_learner = adam(
 
 DELAY_ADD_STREAM_STEPS = 100_000
 DELAY_ADD_TEST_STREAM_STEPS = 5_000
+DELAY_ADD_EVALUATION_WINDOW = 1_000
 DELAY_ADD_ONLINE_OWN = DELAY_ADD_CARRIED | {"x", "y"} | PASS_OWN
 DELAY_ADD_ONLINE_HELD_OUT_OWN = RNN_LAYER_CARRIED | {"x", "y"} | PASS_OWN
 
@@ -1374,7 +1375,7 @@ DELAY_ADD_ONLINE = Experiment(
     ),
     samplers=(),
 )
-delay_add_online_whole_streams = evaluated_once(
+DELAY_ADD_ONLINE_EVALUATIONS = evaluated_once(
     training=DELAY_ADD_ONLINE,
     example=classifier(
         features=source(name="x", shape=(2,)) >> delay_add_cell,
@@ -1384,36 +1385,22 @@ delay_add_online_whole_streams = evaluated_once(
         labels=Probabilities(classes=2),
     ).scan(
         to_scan=frozenset({"x", "y"}),
-        length=DELAY_ADD_STREAM_STEPS,
+        length=DELAY_ADD_EVALUATION_WINDOW,
     ),
     mapped=RNN_LAYER_CARRIED | {"x", "y"},
     batch=1,
     reduce=log_accuracy() >> masked_mean(),
-    to_reset=RNN_LAYER_CARRIED,
+    to_reset=DELAY_ADD_NEVER_RESET,
     own=DELAY_ADD_TEST_OWN,
     sets=(
-        WholeSet(stream=delay_add_online_train_stream, size=1),
-        WholeSet(stream=delay_add_online_validation_stream, size=1),
-    ),
-)
-delay_add_online_short_test = evaluated_once(
-    training=DELAY_ADD_ONLINE,
-    example=classifier(
-        features=source(name="x", shape=(2,)) >> delay_add_cell,
-        readout=delay_add_readout,
-        target="y",
-        label_mask=LABEL_MASK,
-        labels=Probabilities(classes=2),
-    ).scan(
-        to_scan=frozenset({"x", "y"}),
-        length=DELAY_ADD_TEST_STREAM_STEPS,
-    ),
-    mapped=RNN_LAYER_CARRIED | {"x", "y"},
-    batch=1,
-    reduce=log_accuracy() >> masked_mean(),
-    to_reset=RNN_LAYER_CARRIED,
-    own=DELAY_ADD_TEST_OWN,
-    sets=(
+        WholeSet(
+            stream=delay_add_online_train_stream,
+            size=math.ceil(DELAY_ADD_STREAM_STEPS / DELAY_ADD_EVALUATION_WINDOW),
+        ),
+        WholeSet(
+            stream=delay_add_online_validation_stream,
+            size=math.ceil(DELAY_ADD_STREAM_STEPS / DELAY_ADD_EVALUATION_WINDOW),
+        ),
         WholeSet(
             stream=DataStream(
                 pool=Examples(
@@ -1430,13 +1417,13 @@ delay_add_online_short_test = evaluated_once(
                 picking=(),
                 seed=Fixed(seed=0),
             ),
-            size=1,
+            size=math.ceil(DELAY_ADD_TEST_STREAM_STEPS / DELAY_ADD_EVALUATION_WINDOW),
         ),
     ),
 )
 DELAY_ADD_ONLINE_TRIAL = Trial(
     training=DELAY_ADD_ONLINE,
-    evaluations=delay_add_online_whole_streams + delay_add_online_short_test,
+    evaluations=DELAY_ADD_ONLINE_EVALUATIONS,
 )
 
 DELAY_ADD_SEQUENCE_STEPS = 100
