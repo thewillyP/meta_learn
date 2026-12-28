@@ -3,11 +3,11 @@ from dataclasses import replace
 
 from meta_learn_lib.blocks.classifiers import *
 from meta_learn_lib.blocks.data import *
-from meta_learn_lib.blocks.delay_add import *
 from meta_learn_lib.blocks.evaluations import *
 from meta_learn_lib.blocks.feedforward import *
 from meta_learn_lib.blocks.inner_steps import *
 from meta_learn_lib.blocks.inputs import *
+from meta_learn_lib.blocks.labels import *
 from meta_learn_lib.blocks.memscan import *
 from meta_learn_lib.blocks.names import *
 from meta_learn_lib.blocks.readouts import *
@@ -86,13 +86,14 @@ rnn32_example = classifier(
     readout=rnn32_readout,
     target="tgt",
     label_mask=LABEL_MASK,
+    labels=Integers(),
 )
 rnn32_training = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
     size=RNN32_TRAIN_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 ).reparam(
     gradient_clip(
         names=RNN32_WEIGHTS,
@@ -105,7 +106,7 @@ rnn32_validation = batched_loss(
     mapped=RNN32_MAPPED,
     size=RNN32_VALIDATION_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 ).reparam(
     gradient_clip(
         names=RNN32_WEIGHTS,
@@ -118,7 +119,7 @@ rnn32_test = batched_loss(
     mapped=RNN32_MAPPED,
     size=RNN32_TEST_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 rnn32_inner = sgd(
     trained=(RNN32_WEIGHTS, Fresh()),
@@ -199,7 +200,7 @@ rnn32_evaluated = whole_pool_test(
     mapped=RNN32_MAPPED,
     batch=RNN32_TEST_BATCH,
     batches=RNN32_TEST_BATCHES,
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
     weights=RNN32_WEIGHTS,
     to_reset=RNN32_CARRIED,
     own=RNN32_OWN,
@@ -1131,27 +1132,28 @@ memscan_example = classifier(
     ),
     target="tgt",
     label_mask=LABEL_MASK,
+    labels=Integers(),
 )
 memscan_training = batched_loss(
     example=memscan_example,
     mapped=MEMSCAN_MAPPED,
     size=MEMSCAN_TRAIN_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 memscan_validation = batched_loss(
     example=memscan_example,
     mapped=MEMSCAN_MAPPED,
     size=MEMSCAN_VALIDATION_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 memscan_test = batched_loss(
     example=memscan_example,
     mapped=MEMSCAN_MAPPED,
     size=MEMSCAN_TEST_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 memscan_learner = adam(
     trained=(MEMSCAN_WEIGHTS, Fresh()),
@@ -1187,7 +1189,7 @@ memscan_evaluated = whole_pool_test(
     mapped=MEMSCAN_MAPPED,
     batch=MEMSCAN_TEST_BATCH,
     batches=MEMSCAN_TEST_BATCHES,
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
     weights=MEMSCAN_WEIGHTS,
     to_reset=MEMSCAN_CARRIED,
     own=MEMSCAN_OWN,
@@ -1279,28 +1281,30 @@ DELAY_ADD_ONLINE_OWN = DELAY_ADD_CARRIED | {"x", "y"} | PASS_OWN
 DELAY_ADD_ONLINE_HELD_OUT_OWN = RNN_LAYER_CARRIED | {"x", "y"} | PASS_OWN
 
 delay_add_online_training = windowed_loss(
-    losses=delay_add_step(
-        recurrent=delay_add_tracked,
+    losses=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_tracked,
         readout=delay_add_readout,
-        name="x",
         target="y",
         label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
     ).scan(
         to_scan=frozenset({"x", "y"}),
         length=DELAY_ADD_WINDOW,
-    ),
+    )
+    >> log_accuracy(),
 )
 delay_add_online_held_out = windowed_loss(
-    losses=delay_add_step(
-        recurrent=delay_add_cell,
+    losses=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_cell,
         readout=delay_add_readout,
-        name="x",
         target="y",
         label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
     ).scan(
         to_scan=frozenset({"x", "y"}),
         length=DELAY_ADD_WINDOW,
-    ),
+    )
+    >> log_accuracy(),
 )
 delay_add_online = baseline(
     training=delay_add_online_training,
@@ -1316,12 +1320,12 @@ delay_add_online = baseline(
     learner=delay_add_learner,
 )
 delay_add_online_tested = whole_pool_test(
-    example=delay_add_step(
-        recurrent=delay_add_cell,
+    example=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_cell,
         readout=delay_add_readout,
-        name="x",
         target="y",
         label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
     ).scan(
         to_scan=frozenset({"x", "y"}),
         length=DELAY_ADD_TEST_STREAM_STEPS,
@@ -1329,7 +1333,7 @@ delay_add_online_tested = whole_pool_test(
     mapped=RNN_LAYER_CARRIED | {"x", "y"},
     batch=1,
     batches=1,
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
     weights=DELAY_ADD_WEIGHTS,
     to_reset=RNN_LAYER_CARRIED,
     own=DELAY_ADD_TEST_OWN,
@@ -1407,16 +1411,17 @@ DELAY_ADD_SEQUENCE_OWN = DELAY_ADD_ONLINE_OWN | {"starts"}
 DELAY_ADD_SEQUENCE_HELD_OUT_OWN = DELAY_ADD_ONLINE_HELD_OUT_OWN | {"starts"}
 
 delay_add_sequences_training = windowed_loss(
-    losses=delay_add_step(
-        recurrent=delay_add_tracked.reset(
+    losses=classifier(
+        features=source(name="x", shape=(2,))
+        >> delay_add_tracked.reset(
             to_reset=DELAY_ADD_CARRIED,
             prng=RESETS,
             schedule=Flagged(name="starts"),
         ),
         readout=delay_add_readout,
-        name="x",
         target="y",
         label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
     )
     .scan(
         to_scan=frozenset({"x", "y", "starts"}),
@@ -1426,19 +1431,21 @@ delay_add_sequences_training = windowed_loss(
         to_map=DELAY_ADD_CARRIED | {"x", "y", "starts"},
         size=DELAY_ADD_BATCH,
         shared_gradient=SummedInside(),
-    ),
+    )
+    >> log_accuracy(),
 )
 delay_add_sequences_held_out = windowed_loss(
-    losses=delay_add_step(
-        recurrent=delay_add_cell.reset(
+    losses=classifier(
+        features=source(name="x", shape=(2,))
+        >> delay_add_cell.reset(
             to_reset=RNN_LAYER_CARRIED,
             prng=RESETS,
             schedule=Flagged(name="starts"),
         ),
         readout=delay_add_readout,
-        name="x",
         target="y",
         label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
     )
     .scan(
         to_scan=frozenset({"x", "y", "starts"}),
@@ -1448,7 +1455,8 @@ delay_add_sequences_held_out = windowed_loss(
         to_map=RNN_LAYER_CARRIED | {"x", "y", "starts"},
         size=DELAY_ADD_BATCH,
         shared_gradient=SummedInside(),
-    ),
+    )
+    >> log_accuracy(),
 )
 delay_add_sequences = baseline(
     training=delay_add_sequences_training,
@@ -1464,12 +1472,12 @@ delay_add_sequences = baseline(
     learner=delay_add_learner,
 )
 delay_add_sequences_tested = whole_pool_test(
-    example=delay_add_step(
-        recurrent=delay_add_cell,
+    example=classifier(
+        features=source(name="x", shape=(2,)) >> delay_add_cell,
         readout=delay_add_readout,
-        name="x",
         target="y",
         label_mask=LABEL_MASK,
+        labels=Probabilities(classes=2),
     ).scan(
         to_scan=frozenset({"x", "y"}),
         length=DELAY_ADD_SEQUENCE_STEPS,
@@ -1477,7 +1485,7 @@ delay_add_sequences_tested = whole_pool_test(
     mapped=RNN_LAYER_CARRIED | {"x", "y"},
     batch=DELAY_ADD_TEST_SEQUENCES,
     batches=1,
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
     weights=DELAY_ADD_WEIGHTS,
     to_reset=RNN_LAYER_CARRIED,
     own=DELAY_ADD_TEST_OWN,
@@ -1588,27 +1596,28 @@ mlp_example = classifier(
     ),
     target="tgt",
     label_mask=LABEL_MASK,
+    labels=Integers(),
 )
 mlp_training = batched_loss(
     example=mlp_example,
     mapped=MLP_MAPPED,
     size=MLP_TRAIN_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 mlp_validation = batched_loss(
     example=mlp_example,
     mapped=MLP_MAPPED,
     size=MLP_VALIDATION_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 mlp_test = batched_loss(
     example=mlp_example,
     mapped=MLP_MAPPED,
     size=MLP_TEST_BATCH,
     shared_gradient=SummedInside(),
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
 )
 mlp_learner = adam(
     trained=(MLP_WEIGHTS, Fresh()),
@@ -1638,7 +1647,7 @@ mlp_evaluated = whole_pool_test(
     mapped=MLP_MAPPED,
     batch=MLP_TEST_BATCH,
     batches=MLP_TEST_BATCHES,
-    reduce=masked_mean(),
+    reduce=log_accuracy() >> masked_mean(),
     weights=MLP_WEIGHTS,
     to_reset=MLP_CARRIED,
     own=MLP_OWN,

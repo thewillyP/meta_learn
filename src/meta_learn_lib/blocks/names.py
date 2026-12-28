@@ -1,8 +1,9 @@
 LOSS = "loss"
+ACCURACY = "accuracy"
 RESETS = "resets"
 TRAIN_PREFIX = "train_"
 VALIDATION_PREFIX = "val_"
 TEST_PREFIX = "test_"
 TRAIN_LOSS = TRAIN_PREFIX + LOSS
 TEST_LOSS = TEST_PREFIX + LOSS
-PASS_OWN = frozenset({LOSS, RESETS})
+PASS_OWN = frozenset({LOSS, ACCURACY, RESETS})

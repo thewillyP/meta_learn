@@ -3,8 +3,16 @@ import jax
 from ..choices.reductions import PerExample
 from ..language.term import Term
 from ..library.layers import source
-from ..library.losses import cross_entropy_with_integer_labels
-from ..library.wiring import paired
+from ..library.losses import (
+    accuracy,
+    accuracy_with_integer_labels,
+    cross_entropy,
+    cross_entropy_with_integer_labels,
+    log_labeled_mean,
+)
+from ..library.wiring import copy, fst, identity, paired
+from .labels import Integers, Labels, Probabilities
+from .names import ACCURACY
 
 
 def classifier(
@@ -12,11 +20,41 @@ def classifier(
     readout: Term[jax.Array, jax.Array],
     target: str,
     label_mask: float,
-) -> Term[tuple[()], tuple[jax.Array, jax.Array]]:
-    return paired(
-        main=features >> readout,
-        other=source(name=target, shape=()),
-    ) >> cross_entropy_with_integer_labels(
-        mask_value=label_mask,
-        reduction=PerExample(),
+    labels: Labels,
+) -> Term[tuple[()], tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]]:
+    match labels:
+        case Integers():
+            shape = ()
+            loss = cross_entropy_with_integer_labels(
+                mask_value=label_mask,
+                reduction=PerExample(),
+            )
+            correct = accuracy_with_integer_labels(
+                mask_value=label_mask,
+                reduction=PerExample(),
+            )
+        case Probabilities(classes):
+            shape = (classes,)
+            loss = cross_entropy(
+                mask_value=label_mask,
+                reduction=PerExample(),
+            )
+            correct = accuracy(
+                mask_value=label_mask,
+                reduction=PerExample(),
+            )
+    return (
+        paired(
+            main=features >> readout,
+            other=source(name=target, shape=shape),
+        )
+        >> copy()
+        >> (loss @ correct)
     )
+
+
+def log_accuracy() -> Term[
+    tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]],
+    tuple[jax.Array, jax.Array],
+]:
+    return (identity() @ log_labeled_mean(ACCURACY)) >> fst()

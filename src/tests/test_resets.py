@@ -4,6 +4,7 @@ import pytest
 from pyrsistent import pmap
 
 from meta_learn_lib.blocks.classifiers import classifier
+from meta_learn_lib.blocks.labels import Integers
 from meta_learn_lib.blocks.readouts import linear_readout
 from meta_learn_lib.blocks.setups import whole_pool_test
 from meta_learn_lib.environment.env import Env
@@ -13,7 +14,7 @@ from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import DATA
 from meta_learn_lib.library.learning_rules import rtrl
 from meta_learn_lib.library.losses import masked_mean
-from meta_learn_lib.library.wiring import last, total
+from meta_learn_lib.library.wiring import fst, last, total
 
 from .by_hand import Weights, rnn_loss, weights_of
 from .small_programs import (
@@ -98,13 +99,14 @@ def test_a_test_pass_over_many_batches_starts_every_batch_fresh_and_equals_one_b
         readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
         target="y",
         label_mask=-1.0,
+        labels=Integers(),
     )
     program = whole_pool_test(
         example=example,
         mapped=PER_EXAMPLE,
         batch=BATCH,
         batches=batches,
-        reduce=masked_mean(),
+        reduce=fst() >> masked_mean(),
         weights=WEIGHTS,
         to_reset=CARRIED,
         own=PER_EXAMPLE | {"resets", "loss"},

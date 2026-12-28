@@ -1,4 +1,5 @@
 import gc
+from collections.abc import Mapping
 from dataclasses import replace
 import equinox as eqx
 import jax
@@ -6,7 +7,8 @@ import jax.numpy as jnp
 import numpy as np
 from pyrsistent import pmap
 
-from meta_learn_lib.blocks.classifiers import classifier
+from meta_learn_lib.blocks.classifiers import classifier, log_accuracy
+from meta_learn_lib.blocks.labels import Integers
 from meta_learn_lib.blocks.readouts import linear_readout
 from meta_learn_lib.blocks.setups import held_out_pass, windowed_loss
 from meta_learn_lib.choices.initializers import Constant
@@ -215,14 +217,16 @@ def test_the_final_evaluation_does_not_depend_on_how_often_training_logs():
     assert np.array_equal(final_loss(1), final_loss(10))
 
 
-def losses_with(changed: dict[str, np.ndarray]) -> list[np.ndarray]:
+def logged_with(changed: dict[str, np.ndarray]) -> list[Mapping[str, np.ndarray]]:
     labeled_loss = windowed_loss(
         losses=classifier(
             features=rnn_cell.scan(to_scan=frozenset({"x"}), length=TIME) >> last(),
             readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
             target="y",
             label_mask=-1.0,
-        ).batch(to_map=PER_EXAMPLE, size=BATCH, shared_gradient=SummedInside()),
+            labels=Integers(),
+        ).batch(to_map=PER_EXAMPLE, size=BATCH, shared_gradient=SummedInside())
+        >> log_accuracy(),
     )
     program = one_training_step(
         labeled_loss,
@@ -235,30 +239,31 @@ def losses_with(changed: dict[str, np.ndarray]) -> list[np.ndarray]:
         ),
     ).reset(to_reset=CARRIED, prng="resets", schedule=Always())
     in_order = replace(training_examples, pool=Given({**examples.arrays, **changed}), shuffle=False)
-    losses: list[np.ndarray] = []
+    logged: list[Mapping[str, np.ndarray]] = []
     run(
         replace(experiment, program=program, streams=(in_order,)),
         NoCheckpoints(),
         Logging(
-            scalars=lambda table: losses.append(table.values["loss"]),
+            scalars=lambda table: logged.append(table.values),
             picture=lambda picture: None,
             flush=lambda: None,
         ),
     )
-    return losses
+    return logged
 
 
 def test_a_loss_that_breaks_in_the_middle_of_a_call_stops_the_run_at_that_call():
     third_batch_broken = np.array(examples.arrays["x"])
     third_batch_broken[2 * BATCH : 3 * BATCH] = np.nan
-    losses = losses_with({"x": third_batch_broken})
-    assert len(losses) == 1
-    assert np.isfinite(losses[0]).tolist() == [True, True, False, False]
+    logged = logged_with({"x": third_batch_broken})
+    assert len(logged) == 1
+    assert np.isfinite(logged[0]["loss"]).tolist() == [True, True, False, False]
 
 
 def test_a_step_without_labels_leaves_a_gap_and_the_run_goes_on():
     third_batch_unlabeled = np.array(examples.arrays["y"])
     third_batch_unlabeled[2 * BATCH : 3 * BATCH] = -1
-    losses = losses_with({"y": third_batch_unlabeled})
-    assert len(losses) == experiment.calls
-    assert np.isfinite(losses[0]).tolist() == [True, True, False, True]
+    logged = logged_with({"y": third_batch_unlabeled})
+    assert len(logged) == experiment.calls
+    assert np.isfinite(logged[0]["loss"]).tolist() == [True, True, False, True]
+    assert np.isfinite(logged[0]["accuracy"]).tolist() == [True, True, False, True]

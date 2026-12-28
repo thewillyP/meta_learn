@@ -1,5 +1,6 @@
-from .blocks.classifiers import classifier
+from .blocks.classifiers import classifier, log_accuracy
 from .blocks.inner_steps import Once, Repeated
+from .blocks.labels import Integers, Probabilities
 from .blocks.readouts import linear_readout
 from .blocks.setups import baseline, batched_loss, held_out_pass, oho, pooled_pass, whole_pool_test, windowed_loss
 from .category.lib_types import Proxy
@@ -128,6 +129,7 @@ __all__ = [
     "HeavyBall",
     "HeldUntil",
     "HorizontalFlip",
+    "Integers",
     "JACOBIAN",
     "L2",
     "LayerNorm",
@@ -147,6 +149,7 @@ __all__ = [
     "Patches",
     "PerEntry",
     "PerExample",
+    "Probabilities",
     "Proxy",
     "PytorchBias",
     "PytorchUniform",
@@ -231,6 +234,7 @@ __all__ = [
     "linear",
     "linear_readout",
     "log",
+    "log_accuracy",
     "log_labeled_mean",
     "low_rank",
     "lstm",

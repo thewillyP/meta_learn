@@ -4,6 +4,7 @@ import jax.numpy as jnp
 from pyrsistent import pmap
 
 from meta_learn_lib.blocks.classifiers import classifier
+from meta_learn_lib.blocks.labels import Integers
 from meta_learn_lib.blocks.readouts import linear_readout
 from meta_learn_lib.blocks.rnn import rnn_layer
 from meta_learn_lib.blocks.setups import held_out_pass
@@ -20,7 +21,7 @@ from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import DATA, PRNG
 from meta_learn_lib.library.layers import source
 from meta_learn_lib.library.losses import masked_mean
-from meta_learn_lib.library.wiring import drop, last, seed
+from meta_learn_lib.library.wiring import drop, fst, last, seed
 from meta_learn_lib.utility.util import prefixed, zero_cotangent_like
 
 INPUTS, HIDDEN, CLASSES, TIME, BATCH = 2, 4, 3, 5, 3
@@ -42,7 +43,9 @@ def batched_rnn_loss(
             readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
             target="y",
             label_mask=-1.0,
+            labels=Integers(),
         ).batch(to_map=PER_EXAMPLE, size=BATCH, shared_gradient=shared_gradient)
+        >> fst()
         >> masked_mean()
     )
 
