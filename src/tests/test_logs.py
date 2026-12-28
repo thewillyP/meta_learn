@@ -6,8 +6,10 @@ from upath import UPath
 
 from meta_learn_lib.logs.background import logging_to
 from meta_learn_lib.logs.hdf5 import hdf5_curves
-from meta_learn_lib.logs.lib_types import Scalars
-from meta_learn_lib.logs.logs import Hdf5Log
+from meta_learn_lib.logs.lib_types import Picture, Scalars
+from meta_learn_lib.logs.logs import Hdf5Log, PointsLog
+from meta_learn_lib.logs.points import saved_pictures
+from meta_learn_lib.reports.drawings import Lines, pixels_of
 
 
 def test_a_log_in_a_far_place_goes_on_from_the_last_checkpoint_when_the_machine_dies():
@@ -56,3 +58,28 @@ def test_a_failed_write_stops_the_run_and_not_only_its_end(tmp_path):
                 logging.scalars(good)
                 logged_after_the_failure += 1
     assert logged_after_the_failure < 200
+
+
+def test_a_picture_is_kept_as_numbers_and_drawn_later_as_it_would_be_drawn_live(tmp_path):
+    def lines(iteration: int, height: float) -> Picture:
+        drawing = Lines(
+            lines=np.full((5, 2), height, dtype=np.float32),
+            x_label="row",
+            y_label="probability",
+            line_names=("zero", "one"),
+        )
+        return Picture(title="rows/seen", series="trace/0", iteration=iteration, drawing=drawing)
+
+    logs = (PointsLog(directory=str(tmp_path)),)
+    with logging_to(logs, "run", "train") as killed_later:
+        killed_later.picture(lines(20, 0.1))
+        killed_later.picture(lines(100, 0.2))
+    with logging_to(logs, "run", "train") as restarted:
+        restarted.picture(lines(100, 0.3))
+
+    run_id, (first, second) = saved_pictures(str(tmp_path / "points_run.h5"))
+    assert run_id == "run"
+    for kept, live in ((first, lines(20, 0.1)), (second, lines(100, 0.3))):
+        assert (kept.title, kept.series, kept.iteration) == (live.title, live.series, live.iteration)
+        assert kept.drawing.line_names == live.drawing.line_names
+        assert np.array_equal(pixels_of(kept.drawing), pixels_of(live.drawing))

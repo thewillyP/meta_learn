@@ -10,8 +10,10 @@ from matplotlib.figure import Figure
 from plum import dispatch
 from upath import UPath
 
+from ..reports.drawings import pixels_of
 from .hdf5 import hdf5_sink
 from .lib_types import Logging, Picture, Scalars
+from .points import points_sink
 from .storage import saved_at
 
 
@@ -30,6 +32,11 @@ class SqliteLog(LogTo):
 
 @dataclass(frozen=True)
 class Hdf5Log(LogTo):
+    directory: str
+
+
+@dataclass(frozen=True)
+class PointsLog(LogTo):
     directory: str
 
 
@@ -118,7 +125,7 @@ def matplotlib_sink(directory: UPath) -> Generator[Logging]:
             figure.savefig(path, dpi=150, bbox_inches="tight")
 
     def save(picture: Picture) -> None:
-        image = picture.pixels
+        image = pixels_of(picture.drawing)
         figure = Figure()
         axes = figure.subplots()
         axes.imshow(image, cmap="gray" if image.ndim == 2 else None, vmin=0, vmax=255)
@@ -167,7 +174,7 @@ def clearml_sink(task: clearml.Task, title: str) -> Generator[Logging]:
             title=picture.title,
             series=picture.series,
             iteration=picture.iteration,
-            image=picture.pixels,
+            image=pixels_of(picture.drawing),
         )
 
     try:
@@ -194,6 +201,11 @@ def opened(kind: SqliteLog, run_id: str, title: str) -> contextlib.AbstractConte
 @overload
 def opened(kind: Hdf5Log, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
     return hdf5_sink(UPath(kind.directory) / f"metrics_{run_id}.h5", run_id, title)
+
+
+@overload
+def opened(kind: PointsLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+    return points_sink(UPath(kind.directory) / f"points_{run_id}.h5", run_id)
 
 
 @overload

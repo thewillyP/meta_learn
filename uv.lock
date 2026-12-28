@@ -577,6 +577,19 @@ wheels = [
 ]
 
 [[package]]
+name = "cattrs"
+version = "26.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/75/e72b839c3dc869c990b4842f3dba730bdcdf5215f68fc7955edf849a1792/cattrs-26.2.1.tar.gz", hash = "sha256:679132bfdc225c5ee40c024fc42519954767c387f950dc6751946c586bccdc6d", size = 525617, upload-time = "2026-09-26T20:53:21.114Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e8/cf/22794a399d99480486120e26e879ef008e21f5e85274c2ed591d568bb326/cattrs-26.2.1-py3-none-any.whl", hash = "sha256:a12aaa3453dc8f633a815293179f08b7421ed18d2575c459c3c736f840beac24", size = 74843, upload-time = "2026-09-26T20:53:19.767Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -1928,6 +1941,19 @@ wheels = [
 ]
 
 [[package]]
+name = "h5io"
+version = "0.2.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h5py" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9c/83/5cf6f0aa2ff5bca5a9f85ccbca8bb6aee7dae9122e1bf8ffd96ffe2893da/h5io-0.2.6.tar.gz", hash = "sha256:16f5736f8c4c9d83701df4483dd6b87aab3a92d9966cd2aabb0abfdbd521a4bd", size = 25593, upload-time = "2026-11-05T16:16:25.458Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3c/63/1aaf59e92a1b5a82fd2fc1d0f61c720d9b57135bceba712d9a952f2f28eb/h5io-0.2.6-py3-none-any.whl", hash = "sha256:f88cc2e5c14b04f0684c3256ebaa4c0e294949dbefe168b76515dc34162de9dd", size = 21351, upload-time = "2026-11-05T16:16:24.27Z" },
+]
+
+[[package]]
 name = "h5py"
 version = "3.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3042,10 +3068,12 @@ cuda13 = [
 ]
 runner = [
     { name = "absl-py" },
+    { name = "cattrs" },
     { name = "clearml", extra = ["s3"] },
     { name = "filelock" },
     { name = "fsspec" },
     { name = "grain" },
+    { name = "h5io" },
     { name = "h5py" },
     { name = "hydra-core" },
     { name = "matplotlib" },
@@ -3118,12 +3146,14 @@ rl = [
 [package.metadata]
 requires-dist = [
     { name = "absl-py", marker = "extra == 'runner'", specifier = ">=2.5" },
+    { name = "cattrs", marker = "extra == 'runner'", specifier = ">=26.1" },
     { name = "clearml", extras = ["s3"], marker = "extra == 'runner'", specifier = ">=2.1" },
     { name = "donotation", specifier = ">=0.0.10" },
     { name = "equinox", specifier = ">=0.13.8" },
     { name = "filelock", marker = "extra == 'runner'", specifier = ">=3.32" },
     { name = "fsspec", marker = "extra == 'runner'", specifier = ">=2026.9" },
     { name = "grain", marker = "extra == 'runner'", specifier = ">=0.2.18" },
+    { name = "h5io", marker = "extra == 'runner'", specifier = ">=0.2.6" },
     { name = "h5py", marker = "extra == 'runner'", specifier = ">=3.16" },
     { name = "hydra-core", marker = "extra == 'runner'", specifier = ">=1.3" },
     { name = "jax", specifier = ">=0.11.0" },

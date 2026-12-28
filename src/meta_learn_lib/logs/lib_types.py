@@ -1,7 +1,8 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import numpy as np
-from numpy.typing import NDArray
+
+from ..reports.drawings import Drawing
 
 
 @dataclass(frozen=True)
@@ -15,7 +16,7 @@ class Picture:
     title: str
     series: str
     iteration: int
-    pixels: NDArray[np.uint8]
+    drawing: Drawing
 
 
 @dataclass(frozen=True)

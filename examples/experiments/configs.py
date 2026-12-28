@@ -235,7 +235,7 @@ OHO_RNN32 = Experiment(
     log_title="train",
     logs=(
         Hdf5Log(directory=LOG_ROOT),
-        MatplotlibLog(directory=LOG_ROOT),
+        PointsLog(directory=LOG_ROOT),
     ),
     samplers=(
         row_trace_sampler(
@@ -385,7 +385,7 @@ VAE_BASELINE = Experiment(
     log_title="vae_baseline",
     logs=(
         Hdf5Log(directory=LOG_ROOT),
-        MatplotlibLog(directory=LOG_ROOT),
+        PointsLog(directory=LOG_ROOT),
     ),
     samplers=(
         vae_prior_sampler(
@@ -1368,7 +1368,7 @@ DELAY_ADD_ONLINE = Experiment(
     log_title="train",
     logs=(
         Hdf5Log(directory=LOG_ROOT),
-        MatplotlibLog(directory=LOG_ROOT),
+        PointsLog(directory=LOG_ROOT),
     ),
     samplers=(),
 )
@@ -1534,7 +1534,7 @@ DELAY_ADD_SEQUENCES = Experiment(
     log_title="train",
     logs=(
         Hdf5Log(directory=LOG_ROOT),
-        MatplotlibLog(directory=LOG_ROOT),
+        PointsLog(directory=LOG_ROOT),
     ),
     samplers=(),
 )
@@ -1674,7 +1674,7 @@ MLP_BASELINE = Experiment(
     log_title="mlp_baseline",
     logs=(
         Hdf5Log(directory=LOG_ROOT),
-        MatplotlibLog(directory=LOG_ROOT),
+        PointsLog(directory=LOG_ROOT),
     ),
     samplers=(),
 )

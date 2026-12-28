@@ -12,7 +12,11 @@ from omegaconf import MISSING, DictConfig, OmegaConf
 from upath import UPath
 
 from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, AwsParams, SlurmParams
+from meta_learn_lib.logs.background import logging_to
 from meta_learn_lib.logs.hdf5 import Curve, hdf5_curves
+from meta_learn_lib.logs.lib_types import Picture
+from meta_learn_lib.logs.logs import ClearmlLog
+from meta_learn_lib.logs.points import saved_pictures
 
 
 @dataclass
@@ -108,32 +112,38 @@ def send_curves(
     return sum(send(list(chunk)) for chunk in itertools.batched(events, events_per_request))
 
 
+def send_pictures(pictures: list[Picture], task_id: str) -> int:
+    task = clearml.Task.get_task(task_id=task_id)
+    task.get_logger().set_default_upload_destination(uri=task.data.output.destination)
+    with logging_to((ClearmlLog(task=task),), task_id, "") as logging:
+        for picture in pictures:
+            logging.picture(picture)
+    task.flush(wait_for_uploads=True)
+    return len(pictures)
+
+
 def upload_files(
     files: list[UPath],
     marker_dir: Path,
-    events_per_request: int,
     workers: int,
-    send: Callable[[list[dict[str, object]]], int],
+    send_file: Callable[[UPath, str | None], str],
 ) -> list[str]:
     def upload_one(path: UPath) -> str:
         done = marker_dir / f"{path.name}.done"
         if done.exists():
             return f"{path.name}: already uploaded"
         try:
-            run_id, curves = hdf5_curves(str(path))
-            sent = send_curves(
-                curves=curves,
-                task_id=run_id,
-                events_per_request=events_per_request,
-                send=send,
-            )
+            sent = send_file(path, None)
         except Exception as error:
             return f"{path.name}: not uploaded, {type(error).__name__}: {error}"
         done.touch()
-        return f"{path.name}: {sent} points to task {run_id}"
+        return f"{path.name}: {sent}"
 
+    curves = [path for path in files if path.name.startswith("metrics_")]
+    pictures = [path for path in files if path.name.startswith("points_")]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(upload_one, files))
+        uploaded = list(pool.map(upload_one, curves))
+    return uploaded + [upload_one(path) for path in pictures]
 
 
 @hydra.main(version_base=None, config_path=None, config_name="upload")
@@ -167,34 +177,43 @@ def main(config: DictConfig) -> None:
     def send(events: list[dict[str, object]]) -> int:
         return client.events.add_batch(requests=events).added
 
+    def send_file(path: UPath, into: str | None) -> str:
+        match path.name.partition("_")[0]:
+            case "points":
+                run_id, pictures = saved_pictures(str(path))
+                task_id = run_id if into is None else into
+                return f"{send_pictures(pictures, task_id)} pictures of run {run_id} to task {task_id}"
+            case _:
+                run_id, curves = hdf5_curves(str(path))
+                task_id = run_id if into is None else into
+                sent = send_curves(
+                    curves=curves,
+                    task_id=task_id,
+                    events_per_request=upload.events_per_request,
+                    send=send,
+                )
+                return f"{sent} points of run {run_id} to task {task_id}"
+
     match OmegaConf.to_object(config.mode):
         case TaskIds(ids):
-            files = [log_dir / f"metrics_{run_id}.h5" for run_id in ids]
+            files = [log_dir / f"{kind}_{run_id}.h5" for run_id in ids for kind in ("metrics", "points")]
             for path in files:
                 if not path.exists():
                     print(f"{path.name}: no such file in {log_dir}")
             uploaded = upload_files(
                 files=[path for path in files if path.exists()],
                 marker_dir=marker_dir,
-                events_per_request=upload.events_per_request,
                 workers=upload.workers,
-                send=send,
+                send_file=send_file,
             )
             print("\n".join(uploaded))
         case IntoTask(file, task):
-            run_id, curves = hdf5_curves(file)
-            sent = send_curves(
-                curves=curves,
-                task_id=task,
-                events_per_request=upload.events_per_request,
-                send=send,
-            )
-            print(f"{Path(file).name}: {sent} points of run {run_id} to task {task}")
+            print(f"{Path(file).name}: {send_file(UPath(file), task)}")
         case Watch(every_minutes, skip):
             while True:
                 try:
-                    found = sorted(log_dir.glob("metrics_*.h5"))
-                    run_ids = {path: path.stem.removeprefix("metrics_") for path in found}
+                    found = sorted([*log_dir.glob("metrics_*.h5"), *log_dir.glob("points_*.h5")])
+                    run_ids = {path: path.stem.partition("_")[2] for path in found}
                     waiting = [
                         path
                         for path in found
@@ -209,9 +228,8 @@ def main(config: DictConfig) -> None:
                     uploaded = upload_files(
                         files=finished,
                         marker_dir=marker_dir,
-                        events_per_request=upload.events_per_request,
                         workers=upload.workers,
-                        send=send,
+                        send_file=send_file,
                     )
                     print("\n".join(uploaded))
                 except Exception as error:
