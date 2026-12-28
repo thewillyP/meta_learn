@@ -46,6 +46,8 @@ SCRATCH = "${oc.env:SCRATCH}"
 DATA_ROOT = "${SCRATCH}/datasets/data"
 LOG_ROOT = "${SCRATCH}/offline_logs"
 CHECKPOINT_ROOT = "${SCRATCH}/datasets/checkpoints"
+CHECKPOINTS_PER_RUN = 0
+PICTURES_PER_RUN = 5
 
 RNN32_ROWS = 28
 RNN32_COLUMNS = 28
@@ -227,7 +229,7 @@ OHO_RNN32 = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({TRAIN_LOSS}),
-    checkpoint_every=25,
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="train",
@@ -248,7 +250,7 @@ OHO_RNN32 = Experiment(
             carried=RNN32_CARRIED,
             pool=Examples(dataset=rnn32_train_data, names=("x", "tgt")),
             padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
-            every=1,
+            times_per_run=PICTURES_PER_RUN,
         ),
     ),
 )
@@ -377,7 +379,7 @@ VAE_BASELINE = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({TRAIN_LOSS}),
-    checkpoint_every=100,
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="vae_baseline",
@@ -392,7 +394,7 @@ VAE_BASELINE = Experiment(
             samples=VAE_PRIOR_SAMPLES,
             pixels=vae_train_data.pixels,
             unlabeled_mask=UNLABELED_MASK,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=vae_network,
@@ -401,7 +403,7 @@ VAE_BASELINE = Experiment(
             pool=vae_train_stream.pool,
             title="train_vae_latent",
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=vae_network,
@@ -410,7 +412,7 @@ VAE_BASELINE = Experiment(
             pool=vae_validation_stream.pool,
             title="val_vae_latent",
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=vae_network,
@@ -419,7 +421,7 @@ VAE_BASELINE = Experiment(
             pool=vae_test_stream.pool,
             title="test_vae_latent",
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_grid_sampler(
             vae=vae_network,
@@ -427,7 +429,7 @@ VAE_BASELINE = Experiment(
             per_axis=VAE_GRID_PER_AXIS,
             pixels=vae_train_data.pixels,
             unlabeled_mask=UNLABELED_MASK,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_interpolation_sampler(
             vae=vae_network,
@@ -436,7 +438,7 @@ VAE_BASELINE = Experiment(
             pool=Examples(dataset=vae_train_data, names=("image", "label")),
             pixels=vae_train_data.pixels,
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_disentanglement_sampler(
             vae=vae_network,
@@ -446,7 +448,7 @@ VAE_BASELINE = Experiment(
             title="train_disentanglement",
             metrics={"tc": GaussianTotalCorrelation()},
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=200,
         ),
         vae_disentanglement_sampler(
             vae=vae_network,
@@ -456,7 +458,7 @@ VAE_BASELINE = Experiment(
             title="val_disentanglement",
             metrics={"tc": GaussianTotalCorrelation()},
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=200,
         ),
         vae_disentanglement_sampler(
             vae=vae_network,
@@ -466,7 +468,7 @@ VAE_BASELINE = Experiment(
             title="test_disentanglement",
             metrics={"tc": GaussianTotalCorrelation()},
             padding=VAE_PADDING,
-            every=10,
+            times_per_run=200,
         ),
     ),
 )
@@ -652,7 +654,7 @@ SOS_BASELINE = replace(
             samples=SOS_PRIOR_SAMPLES,
             pixels=Raw(),
             unlabeled_mask=UNLABELED_MASK,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=vae_network,
@@ -661,7 +663,7 @@ SOS_BASELINE = replace(
             pool=sos_train_stream.pool,
             title="train_vae_latent",
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=vae_network,
@@ -670,7 +672,7 @@ SOS_BASELINE = replace(
             pool=sos_validation_stream.pool,
             title="val_vae_latent",
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=vae_network,
@@ -679,7 +681,7 @@ SOS_BASELINE = replace(
             pool=sos_test_stream.pool,
             title="test_vae_latent",
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_deformation_sampler(
             vae=vae_network,
@@ -693,7 +695,7 @@ SOS_BASELINE = replace(
             ),
             label_names=("cx", "cy"),
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_disentanglement_sampler(
             vae=vae_network,
@@ -703,7 +705,7 @@ SOS_BASELINE = replace(
             title="train_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=100,
         ),
         vae_disentanglement_sampler(
             vae=vae_network,
@@ -713,7 +715,7 @@ SOS_BASELINE = replace(
             title="val_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=100,
         ),
         vae_disentanglement_sampler(
             vae=vae_network,
@@ -723,7 +725,7 @@ SOS_BASELINE = replace(
             title="test_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=100,
         ),
         vae_grid_sampler(
             vae=vae_network,
@@ -731,7 +733,7 @@ SOS_BASELINE = replace(
             per_axis=VAE_GRID_PER_AXIS,
             pixels=Raw(),
             unlabeled_mask=UNLABELED_MASK,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_interpolation_sampler(
             vae=vae_network,
@@ -740,7 +742,7 @@ SOS_BASELINE = replace(
             pool=sos_train_stream.pool,
             pixels=Raw(),
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
     ),
 )
@@ -991,7 +993,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             samples=SOS_PRIOR_SAMPLES,
             pixels=Raw(),
             unlabeled_mask=UNLABELED_MASK,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=lowcap_network,
@@ -1000,7 +1002,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             pool=lowcap_train_stream.pool,
             title="train_vae_latent",
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=lowcap_network,
@@ -1009,7 +1011,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             pool=lowcap_validation_stream.pool,
             title="val_vae_latent",
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_latent_sampler(
             vae=lowcap_network,
@@ -1018,7 +1020,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             pool=lowcap_test_stream.pool,
             title="test_vae_latent",
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_deformation_sampler(
             vae=lowcap_network,
@@ -1032,7 +1034,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             ),
             label_names=("cx", "cy"),
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_disentanglement_sampler(
             vae=lowcap_network,
@@ -1042,7 +1044,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             title="train_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=100,
         ),
         vae_disentanglement_sampler(
             vae=lowcap_network,
@@ -1052,7 +1054,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             title="val_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=100,
         ),
         vae_disentanglement_sampler(
             vae=lowcap_network,
@@ -1062,7 +1064,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             title="test_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=100,
         ),
         vae_grid_sampler(
             vae=lowcap_network,
@@ -1070,7 +1072,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             per_axis=VAE_GRID_PER_AXIS,
             pixels=Raw(),
             unlabeled_mask=UNLABELED_MASK,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
         vae_interpolation_sampler(
             vae=lowcap_network,
@@ -1079,7 +1081,7 @@ SOS_BETA_OHO_LOWCAP_DEC = replace(
             pool=lowcap_train_stream.pool,
             pixels=Raw(),
             padding=SOS_PADDING,
-            every=10,
+            times_per_run=PICTURES_PER_RUN,
         ),
     ),
 )
@@ -1215,7 +1217,7 @@ MEMSCAN_TINY = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({TRAIN_LOSS}),
-    checkpoint_every=0,
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="no_oho",
@@ -1360,7 +1362,7 @@ DELAY_ADD_ONLINE = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({TRAIN_LOSS}),
-    checkpoint_every=5,
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="train",
@@ -1526,7 +1528,7 @@ DELAY_ADD_SEQUENCES = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({TRAIN_LOSS}),
-    checkpoint_every=25,
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="train",
@@ -1666,7 +1668,7 @@ MLP_BASELINE = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({TRAIN_LOSS}),
-    checkpoint_every=0,
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
     checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="mlp_baseline",

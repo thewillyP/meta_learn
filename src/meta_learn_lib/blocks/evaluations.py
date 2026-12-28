@@ -18,6 +18,6 @@ def evaluated_once[Y, Z](
         steps_per_call=1,
         calls=1,
         must_stay_finite=frozenset({TEST_LOSS}),
-        checkpoint_every=0,
+        checkpoints_per_run=0,
         samplers=(),
     )

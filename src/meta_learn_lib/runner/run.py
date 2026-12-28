@@ -28,7 +28,7 @@ from ..reports.reports import Reporter, report
 class Sampler:
     program: Term[tuple[()], tuple[()]]
     streams: tuple[DataStream, ...]
-    every: int
+    times_per_run: int
     new_draws_each_time: bool
     reporter: Reporter
 
@@ -46,7 +46,7 @@ class Experiment[Y]:
     prefetch_buffer_size: int
     loader_workers: int
     must_stay_finite: frozenset[str]
-    checkpoint_every: int
+    checkpoints_per_run: int
     checkpoint_root: str
     log_every: int
     log_title: str
@@ -124,7 +124,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             steps_per_call=1,
             calls=1,
             loader_workers=0,
-            checkpoint_every=0,
+            checkpoints_per_run=0,
             samplers=(),
         )
         one_call = one_call_of(alone)
@@ -175,6 +175,11 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         kept = iterations % experiment.log_every == 0
         return Scalars(iterations=iterations[kept], values={label: column[kept] for label, column in series.items()})
 
+    def spread_over_the_run(times: int) -> frozenset[int]:
+        return frozenset(np.linspace(0, experiment.calls, times + 1)[1:].round().astype(int).tolist())
+
+    checkpoint_calls = spread_over_the_run(experiment.checkpoints_per_run)
+    sampler_calls = tuple(spread_over_the_run(sampler.times_per_run) for sampler in experiment.samplers)
     prepared_samplers = tuple(prepared_sampler(sampler) for sampler in experiment.samplers)
     reached = begin
     remaining = itertools.islice(itertools.chain([first_data], stream), experiment.calls - begin.calls_done)
@@ -187,11 +192,11 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
                 watched = sorted(experiment.must_stay_finite)
                 print(f"[abort] non-finite value in {watched} at call {reached.calls_done}; stopping.")
                 break
-            if experiment.checkpoint_every > 0 and reached.calls_done % experiment.checkpoint_every == 0:
+            if reached.calls_done in checkpoint_calls:
                 logging.flush()
                 save(checkpoints, reached)
-            for sampler, sample in zip(experiment.samplers, prepared_samplers):
-                if reached.calls_done % sampler.every == 0:
+            for its_calls, sample in zip(sampler_calls, prepared_samplers):
+                if reached.calls_done in its_calls:
                     sample(reached)
     return reached.state
 

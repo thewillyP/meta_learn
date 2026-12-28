@@ -13,6 +13,8 @@ def logging_to(kinds: tuple[LogTo, ...], run_id: str, title: str) -> Generator[L
         waiting: list[Future[None]] = []
 
         def in_background(write: Callable[[Logging], None]) -> None:
+            while waiting and waiting[0].done():
+                waiting.pop(0).result()
             waiting.extend(worker.submit(write, sink) for sink in sinks)
 
         def wait() -> None:

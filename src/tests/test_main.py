@@ -16,7 +16,7 @@ def started_run(folder: Path) -> subprocess.Popen[bytes]:
             "args.run_id=run",
             f"SCRATCH={folder}",
             "DELAY_ADD_ONLINE.calls=2",
-            "DELAY_ADD_ONLINE.checkpoint_every=2",
+            "DELAY_ADD_ONLINE.checkpoints_per_run=1",
         ],
         cwd=EXPERIMENTS,
     )

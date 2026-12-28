@@ -1,5 +1,7 @@
 import shutil
+import time
 import numpy as np
+import pytest
 from upath import UPath
 
 from meta_learn_lib.logs.background import logging_to
@@ -40,3 +42,17 @@ def test_a_job_killed_before_its_first_number_can_start_again(tmp_path):
 
     _, (loss,) = hdf5_curves(str(left_by_the_killed_job))
     assert (loss.iterations.tolist(), loss.values.tolist()) == ([1, 2], [5.0, 4.0])
+
+
+def test_a_failed_write_stops_the_run_and_not_only_its_end(tmp_path):
+    one_step_two_values = Scalars(iterations=np.array([1]), values={"loss": np.array([5.0, 4.0])})
+    good = Scalars(iterations=np.array([2]), values={"loss": np.array([3.0])})
+    logged_after_the_failure = 0
+    with pytest.raises(TypeError):
+        with logging_to((Hdf5Log(directory=str(tmp_path)),), "run", "train") as logging:
+            logging.scalars(one_step_two_values)
+            while logged_after_the_failure < 200:
+                time.sleep(0.01)
+                logging.scalars(good)
+                logged_after_the_failure += 1
+    assert logged_after_the_failure < 200

@@ -81,7 +81,7 @@ experiment = Experiment(
     prefetch_buffer_size=2,
     loader_workers=0,
     must_stay_finite=frozenset({"loss"}),
-    checkpoint_every=0,
+    checkpoints_per_run=0,
     checkpoint_root="",
     log_every=1,
     log_title="",
@@ -98,7 +98,7 @@ state_sampler = Sampler(
         prefix="sample_",
     ),
     streams=(replace(training_examples, pool=Given({"x": examples.arrays["x"]}), prefix="sample_"),),
-    every=2,
+    times_per_run=3,
     new_draws_each_time=True,
     reporter=PlotReporter(
         title="states",
@@ -134,7 +134,7 @@ def trained[Y](given: Experiment[Y], checkpoints: Checkpoints) -> tuple[Env, lis
 def test_a_run_that_stops_and_resumes_ends_where_a_straight_run_ends(tmp_path):
     straight, _, _ = trained(experiment, NoCheckpoints())
     files = FileCheckpoints(directory=str(tmp_path))
-    halfway, _, first_calls = trained(replace(experiment, calls=3, checkpoint_every=3), files)
+    halfway, _, first_calls = trained(replace(experiment, calls=3, checkpoints_per_run=1), files)
     resumed, _, last_calls = trained(experiment, files)
     assert (len(first_calls), len(last_calls)) == (3, 3)
     assert eqx.tree_equal(straight, resumed)
@@ -164,6 +164,22 @@ def test_a_sampler_neither_changes_training_nor_holds_weights_of_its_own():
     assert eqx.tree_equal(alone, with_sampler)
     assert alive_with_sampler == alive_alone
     assert max(alive_alone) > 0
+
+
+def test_pictures_are_spread_over_the_run_and_the_last_comes_at_the_end():
+    calls_with_a_picture = {0: [], 1: [6], 2: [3, 6], 4: [2, 3, 4, 6], 50: [1, 2, 3, 4, 5, 6]}
+    samplers = tuple(
+        replace(
+            state_sampler,
+            times_per_run=times,
+            reporter=replace(state_sampler.reporter, title=str(times)),
+        )
+        for times in calls_with_a_picture
+    )
+    _, pictures, _ = trained(replace(experiment, samplers=samplers), NoCheckpoints())
+    for times, calls in calls_with_a_picture.items():
+        steps = [picture.iteration for picture in pictures if picture.title == str(times)]
+        assert steps == [call * experiment.steps_per_call for call in calls]
 
 
 def test_a_program_that_logs_nothing_still_runs():

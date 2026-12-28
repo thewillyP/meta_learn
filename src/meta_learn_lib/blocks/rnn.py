@@ -93,7 +93,7 @@ def row_trace_sampler(
     carried: frozenset[str],
     pool: Pool,
     padding: Mapping[str, float],
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     return Sampler(
         program=held_out_pass(
@@ -138,7 +138,7 @@ def row_trace_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=True,
         reporter=PlotReporter(
             title="rnn_predictions",

@@ -197,7 +197,7 @@ def vae_prior_sampler(
     samples: int,
     pixels: Pixels,
     unlabeled_mask: float,
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     return Sampler(
         program=held_out_pass(
@@ -240,7 +240,7 @@ def vae_prior_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=True,
         reporter=ImageReporter(
             title="vae_samples",
@@ -257,7 +257,7 @@ def vae_latent_sampler(
     pool: Pool,
     title: str,
     padding: Mapping[str, float],
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     return Sampler(
         program=held_out_pass(
@@ -294,7 +294,7 @@ def vae_latent_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=False,
         reporter=UmapReporter(
             title=title,
@@ -310,7 +310,7 @@ def vae_grid_sampler(
     per_axis: int,
     pixels: Pixels,
     unlabeled_mask: float,
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     return Sampler(
         program=held_out_pass(
@@ -351,7 +351,7 @@ def vae_grid_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=False,
         reporter=LabelledGridReporter(
             title="vae_grid",
@@ -373,7 +373,7 @@ def vae_interpolation_sampler(
     pool: Pool,
     pixels: Pixels,
     padding: Mapping[str, float],
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     ends = Split(
         of=pool,
@@ -437,7 +437,7 @@ def vae_interpolation_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=False,
         reporter=GridReporter(
             title="vae_interp",
@@ -457,7 +457,7 @@ def vae_disentanglement_sampler(
     title: str,
     metrics: Mapping[str, Metric],
     padding: Mapping[str, float],
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     return Sampler(
         program=held_out_pass(
@@ -494,7 +494,7 @@ def vae_disentanglement_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=False,
         reporter=DisentanglementReporter(
             title=title,
@@ -511,7 +511,7 @@ def vae_deformation_sampler(
     pool: Pool,
     label_names: tuple[str, str],
     padding: Mapping[str, float],
-    every: int,
+    times_per_run: int,
 ) -> Sampler:
     return Sampler(
         program=held_out_pass(
@@ -540,7 +540,7 @@ def vae_deformation_sampler(
                 seed=FromRun(),
             ),
         ),
-        every=every,
+        times_per_run=times_per_run,
         new_draws_each_time=False,
         reporter=GridDeformationReporter(
             title="vae_latent_grid",
