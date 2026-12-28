@@ -2,12 +2,17 @@ from typing import Callable
 import jax
 import jax.numpy as jnp
 import optax
+from donotation import do
+from pyrsistent import pmap
 
-from ..backend.autodiff import R, logged
+from ..backend.autodiff import R, autodiff
 from ..category.lib_types import Proxy
+from ..category.writer import pure, tell
 from ..choices.priors import GaussianPrior, Prior, log_density
 from ..choices.reductions import Reduction, counter
+from ..environment.env import Env
 from ..language.term import Lift
+from ..lib_types import SCALAR
 
 
 def masked_sum(
@@ -138,8 +143,12 @@ def masked_mean() -> Lift[tuple[jax.Array, jax.Array], jax.Array]:
 
 
 def log_labeled_mean(name: str) -> Lift[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]:
-    def mean_or_nan(sums_and_counts: tuple[jax.Array, jax.Array]) -> jax.Array:
+    @do()
+    def mean_and_label_count(sums_and_counts: tuple[jax.Array, jax.Array]):
         _, counts = sums_and_counts
-        return jnp.where(jnp.sum(counts) > 0, mean_of_labeled(sums_and_counts), jnp.nan)
+        mean = pmap({name: mean_of_labeled(sums_and_counts)})
+        label_count = pmap({name: SCALAR(jnp.sum(counts))})
+        _ = yield from tell(Env(arrays=mean, scalars=label_count))
+        return pure(Proxy[Env](), sums_and_counts)
 
-    return Lift(logged(Proxy[tuple[jax.Array, jax.Array]](), name, mean_or_nan))
+    return Lift(autodiff(mean_and_label_count))

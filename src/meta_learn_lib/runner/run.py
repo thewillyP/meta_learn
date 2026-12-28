@@ -169,7 +169,10 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             places = tuple(np.ndindex(logged.shape[1:]))
             return {"/".join((name, *map(str, place))): per_step[:, column] for column, place in enumerate(places)}
 
-        per_name = (series_of(name, np.asarray(logged)) for name, logged in logs.arrays.items())
+        def gap_without_labels(name: str, logged: jax.Array) -> np.ndarray:
+            return np.where(np.asarray(logs.scalars.get(name, 1.0)) > 0, np.asarray(logged), np.nan)
+
+        per_name = (series_of(name, gap_without_labels(name, logged)) for name, logged in logs.arrays.items())
         series = {label: column for found in per_name for label, column in found.items()}
         iterations = (calls_done - 1) * experiment.steps_per_call + 1 + np.arange(experiment.steps_per_call)
         kept = iterations % experiment.log_every == 0
@@ -188,7 +191,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             state, logs = compiled(parameters, reached.state, data)
             reached = Checkpoint(state=state, loader_position=stream.get_state(), calls_done=calls_done)
             logging.scalars(table_of(logs, reached.calls_done))
-            if not all(bool(jnp.isfinite(jnp.nanmean(logs.arrays[name]))) for name in experiment.must_stay_finite):
+            if not all(bool(jnp.isfinite(logs.arrays[name]).all()) for name in experiment.must_stay_finite):
                 watched = sorted(experiment.must_stay_finite)
                 print(f"[abort] non-finite value in {watched} at call {reached.calls_done}; stopping.")
                 break

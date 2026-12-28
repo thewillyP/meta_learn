@@ -6,7 +6,9 @@ import jax.numpy as jnp
 import numpy as np
 from pyrsistent import pmap
 
-from meta_learn_lib.blocks.setups import held_out_pass
+from meta_learn_lib.blocks.classifiers import classifier
+from meta_learn_lib.blocks.readouts import linear_readout
+from meta_learn_lib.blocks.setups import held_out_pass, windowed_loss
 from meta_learn_lib.choices.initializers import Constant
 from meta_learn_lib.choices.starters import Fresh
 from meta_learn_lib.data.pools import Given
@@ -16,7 +18,7 @@ from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.library.optimizers import sgd
 from meta_learn_lib.lib_types import PRNG
-from meta_learn_lib.library.wiring import drop, log
+from meta_learn_lib.library.wiring import drop, last, log
 from meta_learn_lib.logs.lib_types import Logging, Picture
 from meta_learn_lib.reports.reports import PlotReporter
 from meta_learn_lib.runner.checkpoints import (
@@ -31,6 +33,7 @@ from meta_learn_lib.runner.checkpoints import (
 from meta_learn_lib.runner.run import Experiment, Sampler, evaluate, run
 
 from .small_programs import (
+    BATCH,
     CARRIED,
     CLASSES,
     HIDDEN,
@@ -210,3 +213,52 @@ def test_the_final_evaluation_does_not_depend_on_how_often_training_logs():
 
     assert np.isfinite(final_loss(1)).all()
     assert np.array_equal(final_loss(1), final_loss(10))
+
+
+def losses_with(changed: dict[str, np.ndarray]) -> list[np.ndarray]:
+    labeled_loss = windowed_loss(
+        losses=classifier(
+            features=rnn_cell.scan(to_scan=frozenset({"x"}), length=TIME) >> last(),
+            readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
+            target="y",
+            label_mask=-1.0,
+        ).batch(to_map=PER_EXAMPLE, size=BATCH, shared_gradient=SummedInside()),
+    )
+    program = one_training_step(
+        labeled_loss,
+        sgd(
+            trained=(WEIGHTS, Fresh()),
+            learning_rate=("lr", Constant(0.3)),
+            weight_decay=("wd", Constant(0.01)),
+            momentum=("mom", Constant(0.9)),
+            optstate="opt",
+        ),
+    ).reset(to_reset=CARRIED, prng="resets", schedule=Always())
+    in_order = replace(training_examples, pool=Given({**examples.arrays, **changed}), shuffle=False)
+    losses: list[np.ndarray] = []
+    run(
+        replace(experiment, program=program, streams=(in_order,)),
+        NoCheckpoints(),
+        Logging(
+            scalars=lambda table: losses.append(table.values["loss"]),
+            picture=lambda picture: None,
+            flush=lambda: None,
+        ),
+    )
+    return losses
+
+
+def test_a_loss_that_breaks_in_the_middle_of_a_call_stops_the_run_at_that_call():
+    third_batch_broken = np.array(examples.arrays["x"])
+    third_batch_broken[2 * BATCH : 3 * BATCH] = np.nan
+    losses = losses_with({"x": third_batch_broken})
+    assert len(losses) == 1
+    assert np.isfinite(losses[0]).tolist() == [True, True, False, False]
+
+
+def test_a_step_without_labels_leaves_a_gap_and_the_run_goes_on():
+    third_batch_unlabeled = np.array(examples.arrays["y"])
+    third_batch_unlabeled[2 * BATCH : 3 * BATCH] = -1
+    losses = losses_with({"y": third_batch_unlabeled})
+    assert len(losses) == experiment.calls
+    assert np.isfinite(losses[0]).tolist() == [True, True, False, True]
