@@ -176,7 +176,38 @@ def test_a_sampler_neither_changes_training_nor_holds_weights_of_its_own():
     assert len(pictures) == 3
     assert eqx.tree_equal(alone, with_sampler)
     assert alive_with_sampler == alive_alone
-    assert max(alive_alone) > 0
+    assert set(alive_alone) == {1}
+
+
+def test_an_evaluation_holds_no_weights_of_its_own():
+    quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
+    evaluations = evaluated_once(
+        training=experiment,
+        example=classifier(
+            features=rnn_cell.scan(to_scan=frozenset({"x"}), length=TIME) >> last(),
+            readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
+            target="y",
+            label_mask=-1.0,
+            labels=Integers(),
+        ),
+        mapped=PER_EXAMPLE,
+        batch=BATCH,
+        reduce=log_accuracy() >> masked_mean(),
+        to_reset=CARRIED,
+        own=PER_EXAMPLE | PASS_OWN,
+        sets=(
+            WholeSet(stream=replace(training_examples, prefix="val_"), size=EXAMPLES),
+            WholeSet(stream=replace(training_examples, prefix="test_"), size=EXAMPLES),
+        ),
+    )
+    final = run(experiment, NoCheckpoints(), quiet)
+    alive_before = weight_arrays_alive()
+    alive: list[int] = []
+    counting = replace(quiet, scalars=lambda table: alive.append(weight_arrays_alive()))
+    for evaluation in evaluations:
+        evaluate(evaluation, final, counting)
+    assert alive_before > 0
+    assert set(alive) == {alive_before}
 
 
 def test_pictures_are_spread_over_the_run_and_the_last_comes_at_the_end():
