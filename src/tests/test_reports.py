@@ -5,7 +5,8 @@ from pyrsistent import pmap
 
 from meta_learn_lib.data.datasets import Raw
 from meta_learn_lib.environment.env import Env
-from meta_learn_lib.logs.logs import ClearmlLog, logging_to
+from meta_learn_lib.logs.background import logging_to
+from meta_learn_lib.logs.logs import ClearmlLog
 from meta_learn_lib.reports.reports import ImageReporter, PlotReporter, Reporter, report
 
 

@@ -14,7 +14,7 @@ from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.library.optimizers import sgd
 from meta_learn_lib.library.wiring import drop, log
-from meta_learn_lib.logs.logs import Logging, Picture
+from meta_learn_lib.logs.lib_types import Logging, Picture
 from meta_learn_lib.reports.reports import PlotReporter
 from meta_learn_lib.runner.checkpoints import Checkpoints, FileCheckpoints, NoCheckpoints, keys_to_data
 from meta_learn_lib.runner.run import Experiment, Sampler, evaluate, run

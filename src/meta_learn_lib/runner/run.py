@@ -19,7 +19,8 @@ from ..language.term import Term
 from ..lib_types import PRNG
 from ..utility.util import fold_in
 from .checkpoints import Checkpoint, Checkpoints, StartingFrom, latest, save
-from ..logs.logs import Logging, LogTo, Scalars, table_of, under
+from ..logs.lib_types import Logging, Picture, Scalars
+from ..logs.logs import LogTo
 from ..reports.reports import Reporter, report
 
 
@@ -162,6 +163,18 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
 
         return sample
 
+    def table_of(logs: Env, calls_done: int) -> Scalars:
+        def series_of(name: str, logged: np.ndarray) -> dict[str, np.ndarray]:
+            per_step = logged.reshape(logged.shape[0], -1).astype(np.float64)
+            places = tuple(np.ndindex(logged.shape[1:]))
+            return {"/".join((name, *map(str, place))): per_step[:, column] for column, place in enumerate(places)}
+
+        per_name = (series_of(name, np.asarray(logged)) for name, logged in logs.arrays.items())
+        series = {label: column for found in per_name for label, column in found.items()}
+        iterations = (calls_done - 1) * experiment.steps_per_call + 1 + np.arange(experiment.steps_per_call)
+        kept = iterations % experiment.log_every == 0
+        return Scalars(iterations=iterations[kept], values={label: column[kept] for label, column in series.items()})
+
     prepared_samplers = tuple(prepared_sampler(sampler) for sampler in experiment.samplers)
     reached = begin
     remaining = itertools.islice(itertools.chain([first_data], stream), experiment.calls - begin.calls_done)
@@ -169,15 +182,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         for calls_done, data in enumerate(remaining, start=begin.calls_done + 1):
             state, logs = compiled(parameters, reached.state, data)
             reached = Checkpoint(state=state, loader_position=stream.get_state(), calls_done=calls_done)
-            first_step = (reached.calls_done - 1) * experiment.steps_per_call
-            logging.scalars(
-                table_of(
-                    logs=logs,
-                    first_step=first_step,
-                    steps=experiment.steps_per_call,
-                    log_every=experiment.log_every,
-                )
-            )
+            logging.scalars(table_of(logs, reached.calls_done))
             if not all(bool(jnp.isfinite(jnp.nanmean(logs.arrays[name]))) for name in experiment.must_stay_finite):
                 watched = sorted(experiment.must_stay_finite)
                 print(f"[abort] non-finite value in {watched} at call {reached.calls_done}; stopping.")
@@ -192,8 +197,17 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
 
 
 def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> Scalars:
+    def under(prefix: str) -> Logging:
+        def scalars(table: Scalars) -> None:
+            logging.scalars(replace(table, values={prefix + label: column for label, column in table.values.items()}))
+
+        def picture(image: Picture) -> None:
+            logging.picture(replace(image, series=prefix + image.series))
+
+        return Logging(scalars=scalars, picture=picture, flush=logging.flush)
+
     tables: list[Scalars] = []
-    per_step = under("eval/", logging)
+    per_step = under("eval/")
 
     def keep_and_pass_on(table: Scalars) -> None:
         tables.append(table)
@@ -208,5 +222,5 @@ def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> Sc
         iterations=tables[-1].iterations[-1:],
         values={label: np.array([np.nanmean([table.values[label] for table in tables])]) for label in tables[0].values},
     )
-    under("eval_accumulated/", logging).scalars(means)
+    under("eval_accumulated/").scalars(means)
     return means

@@ -11,7 +11,8 @@ from omegaconf import MISSING, DictConfig, OmegaConf
 from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, AwsParams, SlurmParams
 import configs
 from meta_learn_lib.runner.checkpoints import ClearmlCheckpoints, FileCheckpoints, FromScratch, FromTask
-from meta_learn_lib.logs.logs import ClearmlLog, logging_to
+from meta_learn_lib.logs.background import logging_to
+from meta_learn_lib.logs.logs import ClearmlLog
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs
 from meta_learn_lib.runner.run import evaluate, run
 from meta_learn_lib.runner.saved_configs import config_from_saved, record_saved_config, save_config, saved_config

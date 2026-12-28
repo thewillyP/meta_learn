@@ -8,7 +8,7 @@ from omegaconf import MISSING, DictConfig
 
 import configs
 from meta_learn_lib.runner.checkpoints import FileCheckpoints
-from meta_learn_lib.logs.logs import logging_to
+from meta_learn_lib.logs.background import logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs
 from meta_learn_lib.runner.run import evaluate, run
 

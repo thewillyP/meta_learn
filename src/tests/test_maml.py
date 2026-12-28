@@ -21,7 +21,7 @@ from meta_learn_lib.language.term import Term
 from meta_learn_lib.library.learning_rules import rtrl
 from meta_learn_lib.library.optimizers import first_order, sgd
 from meta_learn_lib.library.wiring import log, seed, total
-from meta_learn_lib.logs.logs import Logging
+from meta_learn_lib.logs.lib_types import Logging
 from meta_learn_lib.runner.checkpoints import StartingFrom
 from meta_learn_lib.runner.run import run
 

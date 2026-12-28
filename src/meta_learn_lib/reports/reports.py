@@ -11,7 +11,7 @@ from umap.umap_ import UMAP
 from ..data.datasets import Pixels, inverse_pixel_function
 from ..environment.env import Env
 from .disentanglement import Metric, score
-from ..logs.logs import Logging, Picture, Scalars, height_width_channels
+from ..logs.lib_types import Logging, Picture, Scalars
 
 
 @dataclass(frozen=True)
@@ -91,6 +91,11 @@ def tiled(images: np.ndarray, rows: int, columns: int) -> np.ndarray:
     return np.block([list(row) for row in in_rows])
 
 
+def height_width_channels(pixels: np.ndarray) -> np.ndarray:
+    channels_last = np.transpose(pixels, (1, 2, 0)) if pixels.ndim == 3 and pixels.shape[0] in (1, 3) else pixels
+    return channels_last.squeeze(2) if channels_last.ndim == 3 and channels_last.shape[2] == 1 else channels_last
+
+
 def drawn(figure: Figure) -> NDArray[np.uint8]:
     canvas = FigureCanvasAgg(figure)
     canvas.draw()
@@ -108,7 +113,8 @@ def report(kind: ImageReporter, logs: Env, iteration: int, logging: Logging) -> 
     shown = for_display(np.asarray(logs.arrays[kind.log]), kind.pixels)
     for place in np.ndindex(shown.shape[:-3]):
         series = "/".join((kind.log, *map(str, place)))
-        logging.picture(Picture(title=kind.title, series=series, iteration=iteration, pixels=shown[place]))
+        image = height_width_channels(shown[place])
+        logging.picture(Picture(title=kind.title, series=series, iteration=iteration, pixels=image))
 
 
 @overload
@@ -140,7 +146,7 @@ def report(kind: GridReporter, logs: Env, iteration: int, logging: Logging) -> N
     shown = for_display(np.asarray(logs.arrays[kind.images]), kind.pixels)
     for place in np.ndindex(shown.shape[:-4]):
         series = "/".join((kind.images, *map(str, place)))
-        whole = tiled(shown[place], kind.rows, kind.columns)
+        whole = height_width_channels(tiled(shown[place], kind.rows, kind.columns))
         logging.picture(Picture(title=kind.title, series=series, iteration=iteration, pixels=whole))
 
 

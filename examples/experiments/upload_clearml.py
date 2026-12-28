@@ -9,9 +9,10 @@ import hydra
 from clearml.backend_api.session.client import APIClient
 from hydra.core.config_store import ConfigStore
 from omegaconf import MISSING, DictConfig, OmegaConf
+from upath import UPath
 
 from clearml_settings import JOB_IMAGE, ONLY_HYDRA_READER, AwsParams, SlurmParams
-from meta_learn_lib.logs.logs import Curve, hdf5_curves
+from meta_learn_lib.logs.hdf5 import Curve, hdf5_curves
 
 
 @dataclass
@@ -108,13 +109,13 @@ def send_curves(
 
 
 def upload_files(
-    files: list[Path],
+    files: list[UPath],
     marker_dir: Path,
     events_per_request: int,
     workers: int,
     send: Callable[[list[dict[str, object]]], int],
 ) -> list[str]:
-    def upload_one(path: Path) -> str:
+    def upload_one(path: UPath) -> str:
         done = marker_dir / f"{path.name}.done"
         if done.exists():
             return f"{path.name}: already uploaded"
@@ -159,7 +160,7 @@ def main(config: DictConfig) -> None:
 
     client = APIClient()
     upload = config.upload
-    log_dir = Path(upload.log_dir)
+    log_dir = UPath(upload.log_dir)
     marker_dir = Path(upload.marker_dir)
     marker_dir.mkdir(parents=True, exist_ok=True)
 
