@@ -154,7 +154,8 @@ def main(typed: DictConfig) -> None:
     )
     logs = (*trial.training.logs, ClearmlLog(task=task)) if args.live_curves else trial.training.logs
     print(f"Run id {task.id}.")
-    with logging_to(logs, task.id, trial.training.log_title) as logging:
+    settings = OmegaConf.to_yaml(config, resolve=True)
+    with logging_to(logs, task.id, trial.training.log_title, settings) as logging:
         trained = run(trial.training, checkpoints, logging)
         evaluate(trial.evaluation, trained, logging)
 

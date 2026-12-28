@@ -12,7 +12,7 @@ from meta_learn_lib.reports.reports import ImageReporter, PlotReporter, Reporter
 
 def sent_to_clearml(kind: Reporter, logged: np.ndarray) -> np.ndarray:
     task = Mock()
-    with logging_to((ClearmlLog(task=task),), "", "") as logging:
+    with logging_to((ClearmlLog(task=task),), "", "", "") as logging:
         report(kind, Env(arrays=pmap({"logged": jnp.asarray(logged)})), 1, logging)
     return task.get_logger().report_image.call_args.kwargs["image"]
 

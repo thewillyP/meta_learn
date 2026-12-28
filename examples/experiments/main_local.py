@@ -4,7 +4,7 @@ import string
 from dataclasses import dataclass
 import hydra
 import jax
-from omegaconf import MISSING, DictConfig
+from omegaconf import MISSING, DictConfig, OmegaConf
 
 import configs
 from meta_learn_lib.runner.checkpoints import FileCheckpoints
@@ -51,7 +51,8 @@ def main(config: DictConfig) -> None:
     run_id = new_run_id if config.args.run_id is None else config.args.run_id
     checkpoints = FileCheckpoints(directory=os.path.join(trial.training.checkpoint_root, run_id))
     print(f"Run id {run_id}.")
-    with logging_to(trial.training.logs, run_id, trial.training.log_title) as logging:
+    settings = OmegaConf.to_yaml(config, resolve=True)
+    with logging_to(trial.training.logs, run_id, trial.training.log_title, settings) as logging:
         trained = run(trial.training, checkpoints, logging)
         evaluate(trial.evaluation, trained, logging)
 

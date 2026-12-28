@@ -60,7 +60,7 @@ def console_sink(title: str) -> Generator[Logging]:
 
 
 @contextlib.contextmanager
-def sqlite_sink(place: UPath, run_id: str, title: str) -> Generator[Logging]:
+def sqlite_sink(place: UPath, run_id: str, title: str, settings: str) -> Generator[Logging]:
     with (
         saved_at(place) as (path, save),
         contextlib.closing(sqlite3.connect(path, check_same_thread=False, isolation_level=None)) as connection,
@@ -89,6 +89,7 @@ def sqlite_sink(place: UPath, run_id: str, title: str) -> Generator[Logging]:
         connection.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         connection.execute("INSERT OR REPLACE INTO meta VALUES ('task_id', ?)", (run_id,))
         connection.execute("INSERT OR IGNORE INTO meta VALUES ('created', ?)", (datetime.now().isoformat(),))
+        connection.execute("INSERT OR REPLACE INTO meta VALUES ('settings', ?)", (settings,))
 
         def series_id(label: str) -> int:
             connection.execute("INSERT OR IGNORE INTO series(name) VALUES (?)", (label,))
@@ -184,40 +185,40 @@ def clearml_sink(task: clearml.Task, title: str) -> Generator[Logging]:
 
 
 @overload
-def opened(kind: ConsoleLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+def opened(kind: ConsoleLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
     return console_sink(title)
 
 
 @overload
-def opened(kind: ClearmlLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+def opened(kind: ClearmlLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
     return clearml_sink(kind.task, title)
 
 
 @overload
-def opened(kind: SqliteLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
-    return sqlite_sink(UPath(kind.directory) / f"metrics_{run_id}.sqlite", run_id, title)
+def opened(kind: SqliteLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
+    return sqlite_sink(UPath(kind.directory) / f"metrics_{run_id}.sqlite", run_id, title, settings)
 
 
 @overload
-def opened(kind: Hdf5Log, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
-    return hdf5_sink(UPath(kind.directory) / f"metrics_{run_id}.h5", run_id, title)
+def opened(kind: Hdf5Log, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
+    return hdf5_sink(UPath(kind.directory) / f"metrics_{run_id}.h5", run_id, title, settings)
 
 
 @overload
-def opened(kind: PointsLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+def opened(kind: PointsLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
     return points_sink(UPath(kind.directory) / f"points_{run_id}.h5", run_id)
 
 
 @overload
-def opened(kind: MatplotlibLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+def opened(kind: MatplotlibLog, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
     return matplotlib_sink(UPath(kind.directory) / f"images_{run_id}")
 
 
 @overload
-def opened(kind: LogTo, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+def opened(kind: LogTo, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
     raise TypeError(f"no way to log to {type(kind).__name__}")
 
 
 @dispatch
-def opened(kind: LogTo, run_id: str, title: str) -> contextlib.AbstractContextManager[Logging]:
+def opened(kind: LogTo, run_id: str, title: str, settings: str) -> contextlib.AbstractContextManager[Logging]:
     raise TypeError(f"no way to log to {type(kind).__name__}")

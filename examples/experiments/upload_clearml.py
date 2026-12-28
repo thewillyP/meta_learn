@@ -115,7 +115,7 @@ def send_curves(
 def send_pictures(pictures: list[Picture], task_id: str) -> int:
     task = clearml.Task.get_task(task_id=task_id)
     task.get_logger().set_default_upload_destination(uri=task.data.output.destination)
-    with logging_to((ClearmlLog(task=task),), task_id, "") as logging:
+    with logging_to((ClearmlLog(task=task),), task_id, "", "") as logging:
         for picture in pictures:
             logging.picture(picture)
     task.flush(wait_for_uploads=True)

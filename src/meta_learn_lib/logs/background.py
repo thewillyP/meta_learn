@@ -7,9 +7,9 @@ from .logs import LogTo, opened
 
 
 @contextlib.contextmanager
-def logging_to(kinds: tuple[LogTo, ...], run_id: str, title: str) -> Generator[Logging]:
+def logging_to(kinds: tuple[LogTo, ...], run_id: str, title: str, settings: str) -> Generator[Logging]:
     with contextlib.ExitStack() as stack, ThreadPoolExecutor(max_workers=1) as worker:
-        sinks = [stack.enter_context(opened(kind, run_id, title)) for kind in kinds]
+        sinks = [stack.enter_context(opened(kind, run_id, title, settings)) for kind in kinds]
         waiting: list[Future[None]] = []
 
         def in_background(write: Callable[[Logging], None]) -> None:

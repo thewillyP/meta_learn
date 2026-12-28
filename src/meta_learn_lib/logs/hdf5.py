@@ -20,15 +20,25 @@ class Curve:
 
 
 @contextlib.contextmanager
-def hdf5_sink(place: UPath, run_id: str, title: str) -> Generator[Logging]:
+def hdf5_sink(place: UPath, run_id: str, title: str, settings: str) -> Generator[Logging]:
     with saved_at(place) as (path, save), h5py.File(path, "a") as file:
         file.attrs["task_id"] = run_id
         file.attrs.setdefault("created", datetime.now().isoformat())
+        file.attrs["settings"] = settings
         file.flush()
 
         def growing(name: str, dtype: type, blank: float) -> h5py.Dataset:
             if name not in file:
-                file.create_dataset(name, shape=(0,), maxshape=(None,), dtype=dtype, fillvalue=blank, chunks=(4096,))
+                file.create_dataset(
+                    name,
+                    shape=(0,),
+                    maxshape=(None,),
+                    dtype=dtype,
+                    fillvalue=blank,
+                    chunks=(4096,),
+                    shuffle=True,
+                    compression="gzip",
+                )
             return cast(h5py.Dataset, file[name])
 
         def slot_of(steps: h5py.Dataset, step: int) -> int:
