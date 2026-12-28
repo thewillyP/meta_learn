@@ -4,7 +4,7 @@ import jax
 
 from ..data.streams import DataStream
 from ..language.term import Term
-from ..runner.run import Experiment
+from ..runner.run import Evaluation, Experiment
 from .setups import pooled_pass
 
 
@@ -24,9 +24,9 @@ def evaluated_once[Y](
     to_reset: frozenset[str],
     own: frozenset[str],
     sets: tuple[WholeSet, ...],
-) -> tuple[Experiment[jax.Array], ...]:
-    def over(whole: WholeSet) -> Experiment[jax.Array]:
-        return replace(
+) -> tuple[Evaluation[jax.Array], ...]:
+    def over(whole: WholeSet) -> Evaluation[jax.Array]:
+        experiment = replace(
             training,
             program=pooled_pass(
                 example=example,
@@ -45,5 +45,6 @@ def evaluated_once[Y](
             checkpoints_per_run=0,
             samplers=(),
         )
+        return Evaluation(experiment=experiment, weights=weights)
 
     return tuple(over(whole) for whole in sets)

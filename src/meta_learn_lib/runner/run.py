@@ -55,9 +55,15 @@ class Experiment[Y]:
 
 
 @dataclass(frozen=True)
+class Evaluation[Y]:
+    experiment: Experiment[Y]
+    weights: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Trial[Y, Z]:
     training: Experiment[Y]
-    evaluations: tuple[Experiment[Z], ...]
+    evaluations: tuple[Evaluation[Z], ...]
 
 
 def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging) -> Env:
@@ -204,7 +210,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     return reached.state
 
 
-def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> tuple[Env, Scalars]:
+def evaluate[Y](evaluation: Evaluation[Y], trained: Env, logging: Logging) -> tuple[Env, Scalars]:
     def under(prefix: str) -> Logging:
         def scalars(table: Scalars) -> None:
             logging.scalars(replace(table, values={prefix + label: column for label, column in table.values.items()}))
@@ -221,9 +227,10 @@ def evaluate[Y](experiment: Experiment[Y], trained: Env, logging: Logging) -> tu
         tables.append(table)
         per_step.scalars(table)
 
+    experiment = evaluation.experiment
     still_trained = run(
         replace(experiment, log_every=experiment.calls * experiment.steps_per_call),
-        StartingFrom(state=trained),
+        StartingFrom(state=restrict_keys(evaluation.weights)(trained)),
         Logging(scalars=keep_and_pass_on, picture=per_step.picture, flush=logging.flush),
     )
     at_the_end = tables[-1]

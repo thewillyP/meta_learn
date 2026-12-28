@@ -24,9 +24,9 @@ from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.library.optimizers import sgd
 from meta_learn_lib.lib_types import BIAS, PRNG
-from meta_learn_lib.library.layers import source
+from meta_learn_lib.library.layers import gaussian_sample, source
 from meta_learn_lib.library.losses import masked_mean
-from meta_learn_lib.library.wiring import drop, last, log
+from meta_learn_lib.library.wiring import copy, drop, last, log
 from meta_learn_lib.logs.lib_types import Logging, Picture
 from meta_learn_lib.reports.reports import PlotReporter
 from meta_learn_lib.runner.checkpoints import (
@@ -38,7 +38,7 @@ from meta_learn_lib.runner.checkpoints import (
     latest,
     save,
 )
-from meta_learn_lib.runner.run import Experiment, Sampler, evaluate, run
+from meta_learn_lib.runner.run import Evaluation, Experiment, Sampler, evaluate, run
 
 from .small_programs import (
     BATCH,
@@ -217,7 +217,11 @@ def test_the_final_evaluation_does_not_depend_on_how_often_training_logs():
     def final_loss(log_every: int) -> np.ndarray:
         given = replace(experiment, calls=1, log_every=log_every)
         quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
-        _, final = evaluate(given, run(given, NoCheckpoints(), quiet), quiet)
+        _, final = evaluate(
+            Evaluation(experiment=given, weights=WEIGHTS),
+            run(given, NoCheckpoints(), quiet),
+            quiet,
+        )
         return final.values["loss"]
 
     assert np.isfinite(final_loss(1)).all()
@@ -277,6 +281,48 @@ def test_final_evaluations_read_a_big_file_batch_by_batch_and_are_exact(tmp_path
         assert np.allclose(final.values[prefix + "loss"], losses.mean(), rtol=1e-12)
         assert np.allclose(final.values[prefix + "accuracy"], np.mean(labels == 0), rtol=1e-12)
         assert peak < file_size / 3
+
+
+def test_an_evaluation_takes_only_the_weights_so_its_batch_size_is_free():
+    quiet = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)
+
+    def evaluation(batch: int) -> Evaluation[jax.Array]:
+        (found,) = evaluated_once(
+            training=experiment,
+            example=classifier(
+                features=source("x", (INPUTS,)) >> copy() >> gaussian_sample("noise"),
+                readout=linear_readout(n_in=INPUTS, classes=CLASSES),
+                target="y",
+                label_mask=-1.0,
+                labels=Integers(),
+            ),
+            mapped=frozenset({"x", "y", "noise"}),
+            batch=batch,
+            reduce=log_accuracy() >> masked_mean(),
+            weights=READOUT_WEIGHTS,
+            to_reset=frozenset(),
+            own=frozenset({"x", "y", "noise"}) | PASS_OWN,
+            sets=(
+                WholeSet(
+                    stream=replace(
+                        training_examples,
+                        pool=Given({"x": examples.arrays["x"][:, 0], "y": examples.arrays["y"]}),
+                        prefix="train_",
+                        shuffle=False,
+                    ),
+                    size=EXAMPLES,
+                ),
+            ),
+        )
+        return found
+
+    def loss_after(earlier_batch: int) -> np.ndarray:
+        left_over, _ = evaluate(evaluation(earlier_batch), Env(), quiet)
+        _, final = evaluate(evaluation(10), left_over, quiet)
+        return final.values["train_loss"]
+
+    assert np.isfinite(loss_after(4)).all()
+    assert np.array_equal(loss_after(4), loss_after(10))
 
 
 def logged_with(changed: dict[str, np.ndarray]) -> list[Mapping[str, np.ndarray]]:
