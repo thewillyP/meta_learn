@@ -20,7 +20,7 @@ from meta_learn_lib.environment.shared_gradient import SharedGradient, SummedAft
 from meta_learn_lib.language.build import build
 from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import DATA, PRNG
-from meta_learn_lib.library.layers import rnn, source, tick
+from meta_learn_lib.library.layers import recall, rnn, source, tick
 from meta_learn_lib.library.learning_rules import (
     changed,
     finite_difference,
@@ -31,9 +31,9 @@ from meta_learn_lib.library.learning_rules import (
     uoro,
 )
 from meta_learn_lib.library.optimizers import sgd
-from meta_learn_lib.library.wiring import seed, total
+from meta_learn_lib.library.wiring import drop, seed, total
 from meta_learn_lib.utility.distributions import SAMPLER, rademacher, uniform_unit
-from meta_learn_lib.utility.util import to_vector
+from meta_learn_lib.utility.util import Vector, to_vector
 
 from .small_programs import (
     BATCH,
@@ -51,6 +51,7 @@ from .small_programs import (
 )
 
 LEAK = 0.6
+ALPHA = 0.4
 STEPS = 6
 DRAWS = 20_000
 STATE = frozenset({"h"})
@@ -67,6 +68,8 @@ leaky_cell = source("x", (INPUTS,)) >> rnn(
     time_constant=("alpha", Constant(LEAK)),
     hidden=("h", Zeros(), Stored()),
 )
+
+read_h = recall(shape=(HIDDEN,), hidden=("h", Zeros(), Stored()))
 
 
 def scanned(cell: Term[tuple[()], jax.Array], length: int) -> Term[tuple[()], jax.Array]:
@@ -131,8 +134,9 @@ def test_truncated_cuts_the_gradient_between_chunks_and_nowhere_else(
 
 @pytest.mark.parametrize("shared_gradient", [SummedAfter(), SummedInside()], ids=["summed after", "summed inside"])
 def test_rflo_keeps_the_leak_and_drops_the_recurrent_weights_from_the_gradient(shared_gradient: SharedGradient):
-    rule = rflo(targets=CELL_WEIGHTS, states=STATE, influence="influence", decay="alpha")
-    program = summed_over_batch(scanned(leaky_cell.gradient(rule), STEPS), shared_gradient)
+    rule = rflo(targets=CELL_WEIGHTS, states=STATE, influence="influence", decay=("rflo_alpha", Constant(LEAK)))
+    cell = (leaky_cell >> drop()).gradient(rule) >> read_h
+    program = summed_over_batch(scanned(cell, STEPS), shared_gradient)
     parameters, state = started(program)
     _, gradient = value_and_gradient(program, parameters, state, Env(data=pmap({"x": DATA(INPUT)})))
     without_recurrence = gradient_by_hand(parameters, 1, kept, jax.lax.stop_gradient)
@@ -224,16 +228,18 @@ def test_rtrl_that_tracks_only_h_of_an_lstm_is_wrong_without_an_error():
     assert not jnp.allclose(found, gated_gradient_by_hand(gates), rtol=1e-3)
 
 
+def leaky_step(weights: Vector[Env], h: jax.Array, theta: jax.Array, x: jax.Array) -> jax.Array:
+    record = weights.to_param(theta)
+    W, U, b = record.linears["W"].weight, record.linears["U"].weight, record.biases["b"]
+    return (1 - LEAK) * h + LEAK * jnp.tanh(W @ h + U @ x + b)
+
+
 def gradient_through_changed_influence(
     parameters: Env,
     next_influence: Callable[[jax.Array, jax.Array, list[jax.Array]], jax.Array],
 ) -> jax.Array:
     weights = to_vector(restrict_keys(CELL_WEIGHTS)(parameters))
-
-    def step(h: jax.Array, theta: jax.Array, x: jax.Array) -> jax.Array:
-        record = weights.to_param(theta)
-        W, U, b = record.linears["W"].weight, record.linears["U"].weight, record.biases["b"]
-        return (1 - LEAK) * h + LEAK * jnp.tanh(W @ h + U @ x + b)
+    step = partial(leaky_step, weights)
 
     def one_example(xs: jax.Array) -> jax.Array:
         h, gradient = jnp.zeros(HIDDEN), jnp.zeros(weights.vector.size)
@@ -294,6 +300,30 @@ def test_a_changed_rule_carries_the_influence_its_formula_says(name: str):
     assert jnp.allclose(measured_product, true, rtol=0, atol=1e-6)
     assert jnp.allclose(unchanged, gradient_by_hand(parameters, 1, kept, kept), rtol=0, atol=1e-12)
     assert jnp.max(jnp.abs(true - unchanged)) > 1e-2
+
+
+@pytest.mark.parametrize(("mu", "beta"), [(0.0, 1.0), (0.05, 1.0), (0.0, 0.3), (0.05, 0.3)])
+def test_damping_and_mixing_reach_the_influence_that_rflo_keeps(mu: float, beta: float):
+    plain_rflo = rflo(targets=CELL_WEIGHTS, states=STATE, influence="influence", decay=("rflo_alpha", Constant(ALPHA)))
+    rule = changed(rule=plain_rflo, changes=(Damped(mu=mu), Mixed(beta=beta)))
+    program = summed_over_batch(scanned((leaky_cell >> drop()).gradient(rule) >> read_h, STEPS), SummedInside())
+    parameters, state = started(program)
+    _, gradient = value_and_gradient(program, parameters, state, Env(data=pmap({"x": DATA(INPUT)})))
+    weights = to_vector(restrict_keys(CELL_WEIGHTS)(parameters))
+
+    def one_example(xs: jax.Array) -> jax.Array:
+        h, summed = jnp.zeros(HIDDEN), jnp.zeros(weights.vector.size)
+        influence = jnp.zeros((HIDDEN, weights.vector.size))
+        for x in xs:
+            direct = jax.jacfwd(leaky_step, argnums=2)(weights, h, weights.vector, x)
+            decayed = (1 - ALPHA) * influence + direct - mu * influence
+            influence = beta * decayed + (1 - beta) * influence
+            summed += jnp.sum(influence, axis=0)
+            h = leaky_step(weights, h, weights.vector, x)
+        return summed
+
+    true = jnp.sum(jnp.stack([one_example(xs) for xs in INPUT]), axis=0)
+    assert jnp.allclose(vector(gradient), true, rtol=0, atol=1e-12)
 
 
 def test_training_at_every_time_step_with_a_tiny_learning_rate_sums_to_the_whole_gradient():

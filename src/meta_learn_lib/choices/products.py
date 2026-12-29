@@ -49,4 +49,9 @@ class FiniteDifference:
     step: ProbeStep
 
 
-type Product = Exact | FiniteDifference
+@dataclass(frozen=True)
+class Leak:
+    alpha: str
+
+
+type Product = Exact | FiniteDifference | Leak

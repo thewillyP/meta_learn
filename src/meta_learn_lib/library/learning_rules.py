@@ -10,17 +10,19 @@ from donotation import do
 from pyrsistent import pmap
 
 from ..category.lens import Lens
-from ..category.lib_types import Proxy
+from ..category.lib_types import Proxy, Unit
 from ..category.mealy import Mealy
 from ..category.paralens import ParaLens
 from ..category.writer import pure
-from ..choices.products import Exact, FiniteDifference, ProbeStep, probe_step
+from ..choices.initializers import Init, initializer
+from ..choices.products import Exact, FiniteDifference, Leak, ProbeStep, probe_step
+from ..choices.starters import no_state
 from ..choices.step_changes import StepChange, step_change
 from ..environment.env import Env, Log, Par, St
 from ..environment.learning_rule import LearningRule, RuleInput
 from ..environment.origin import Origin, both
 from ..environment.record import keep_left, restrict_keys, without_keys
-from ..lib_types import JACOBIAN, PRNG
+from ..lib_types import JACOBIAN, PRNG, SCALAR
 from ..utility.distributions import SAMPLER
 from ..utility.util import Vector, to_vector, zero_cotangent_like
 
@@ -87,7 +89,14 @@ def rtrl_like[X, Y](
             grad_into_cell, grad_around_cell = changed_credit(only_states(grad_next_state))
             grad_next_into_cell = merge(without_states(grad_next_state), grad_into_cell)
             grad_params, (grad_state, grad_x) = yield from cell_pull_back((grad_next_into_cell, grad_y))
-            return pure(Proxy[Log](), (grad_params, (merge(grad_state, grad_around_cell), grad_x)))
+            match rule_input.product:
+                case Leak(name):
+                    alpha = params.scalars[name]
+                    grad_through_leak = jax.tree.map(lambda g: (1 - alpha) * g, grad_into_cell)
+                    grad_through_cell = merge(without_states(grad_state), grad_through_leak)
+                case Exact() | FiniteDifference():
+                    grad_through_cell = grad_state
+            return pure(Proxy[Log](), (grad_params, (merge(grad_through_cell, grad_around_cell), grad_x)))
 
         zero_other_params = zero_cotangent_like(without_targets(params))
         zero_untracked_state = zero_cotangent_like(without_states(cell_state))
@@ -102,7 +111,7 @@ def rtrl_like[X, Y](
             return grad_targets
 
         match rule_input.product:
-            case Exact():
+            case Exact() | Leak():
                 push_forward = jax.linear_transpose(
                     lambda grads: pull_back(grads).value,
                     zero_cotangent_like((next_cell_state, y)),
@@ -291,35 +300,29 @@ def uoro[X, Y](
     )
 
 
-def rflo[X, Y](targets: frozenset[str], states: frozenset[str], influence: str, decay: str) -> LearningRule[X, Y]:
-    def update_influence(
-        params: Par,
-        push: Callable[[jax.Array, jax.Array], jax.Array],
-        row: Callable[[jax.Array], jax.Array],
-        influence_state: St,
-    ) -> St:
-        alpha = params.scalars[decay]
-        M0 = influence_state.influences[influence]
-        n, p = M0.shape
-        J_p = immediate_influence(push, row, (n, p))
-        return Env.influences[influence].set(influence_state, JACOBIAN((1 - alpha) * M0 + J_p))
+def rflo[X](
+    targets: frozenset[str],
+    states: frozenset[str],
+    influence: str,
+    decay: tuple[str, Init],
+) -> LearningRule[X, Unit]:
+    """rtrl that keeps only the leak: M1 = (1 - alpha) * M0 + J.
 
-    def grad_through_influence(
-        params: Par,
-        grad_next_state: St,
-        grad_y: Y,
-        grad_tracked: jax.Array,
-        influence_state: St,
-    ) -> jax.Array:
-        alpha = params.scalars[decay]
-        grad_next_tracked, _ = jax.flatten_util.ravel_pytree(restrict_keys(states)(grad_next_state))
-        grad_output, _ = jax.flatten_util.ravel_pytree(grad_y)
-        return (1 - alpha) * ((grad_next_tracked + grad_output) @ influence_state.influences[influence])
+    The cell must have no output: end it in drop(), then read its state with recall(). Else the gradient is wrong.
+    """
+    name, kind = decay
+    rule: LearningRule[X, Unit] = rtrl(targets, states, influence)
 
-    def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
-        return rtrl_like(rule_input, targets, states, frozenset({influence}), update_influence, grad_through_influence)
+    def on_cell(rule_input: RuleInput[X, Unit]) -> Mealy[Log, Par, Par, St, St, X, X, Unit, Unit]:
+        return rule.on_cell(replace(rule_input, product=Leak(alpha=name)))
 
-    return replace(rtrl(targets, states, influence), on_cell=on_cell)
+    def init_alpha(key: Callable[[str], PRNG]) -> Par:
+        return Env(scalars=pmap({name: SCALAR(initializer(kind)(key(name), ()))}))
+
+    def gradient_memory_origin(start_cell: Callable[[Par, Callable[[str], PRNG]], St]) -> Origin:
+        return both(rule.gradient_memory_origin(start_cell), no_state(init_alpha))
+
+    return replace(rule, on_cell=on_cell, gradient_memory_origin=gradient_memory_origin)
 
 
 def truncated[X, Y](states: frozenset[str]) -> LearningRule[X, Y]:
