@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import jax
 
 from ..data.streams import DataStream
@@ -28,8 +28,7 @@ def evaluated_once[Y](
     own_with_totals = own | {FIRST_TOTAL, SECOND_TOTAL}
 
     def over(whole: WholeSet) -> Evaluation[jax.Array]:
-        experiment = replace(
-            training,
+        experiment = Experiment(
             program=pooled_pass(
                 example=example,
                 mapped=mapped,
@@ -45,6 +44,16 @@ def evaluated_once[Y](
             must_stay_finite=frozenset(),
             checkpoints_per_run=0,
             samplers=(),
+            root=training.root,
+            global_seed=training.global_seed,
+            parameter_seed=training.parameter_seed,
+            loader_seed=training.loader_seed,
+            prefetch_buffer_size=training.prefetch_buffer_size,
+            loader_workers=training.loader_workers,
+            checkpoint_root=training.checkpoint_root,
+            log_every=training.log_every,
+            log_title=training.log_title,
+            logs=training.logs,
         )
         own_here = frozenset(whole.stream.prefix + name for name in own_with_totals)
         return Evaluation(experiment=experiment, own=own_here)

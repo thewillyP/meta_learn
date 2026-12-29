@@ -38,6 +38,7 @@ from meta_learn_lib.data.pools import (
     Listed,
     Part,
     Split,
+    Tree,
     WithStarts,
 )
 from meta_learn_lib.data.streams import DataStream, FromRun, Pinned, Shared, dataloader
@@ -79,6 +80,22 @@ def examples_of(node):
             return [example for arrays in parts.values() for example in arrays["x"].tolist()]
         case Branch(count=count, member=member):
             return [example for place in range(count) for example in examples_of(member(place))]
+
+
+def parts_of[T](tree: Tree[T]) -> T:
+    match tree:
+        case Leaf(value=parts):
+            return parts
+        case Branch():
+            pytest.fail("this pool holds tasks, only a single task has parts")
+
+
+def member_of[T](tree: Tree[T], place: int) -> Tree[T]:
+    match tree:
+        case Branch(member=member):
+            return member(place)
+        case Leaf():
+            pytest.fail("this pool is a single task, it has no members")
 
 
 def owners(family):
@@ -286,7 +303,7 @@ def test_tasks_read_in_one_pass_each_get_their_own_order():
     orders = []
     for step in range(2):
         task = owner[call["x"][step, 0, 0].item()]
-        orders.append(order_within(tree.member(task).value[""]["x"].tolist(), call["x"][step, 0].tolist()))
+        orders.append(order_within(parts_of(member_of(tree, task))[""]["x"].tolist(), call["x"][step, 0].tolist()))
     assert orders[0] != orders[1]
 
 
@@ -462,7 +479,7 @@ def test_the_parts_of_a_split_pool_read_whole_each_get_their_own_order():
         to_map=frozenset({"a_x", "b_x"}), size=10, shared_gradient=SummedInside()
     )
     (call,) = read(term, (stream(split, (), True),), 1)
-    parts = tree_of(split, ".", 0).value
+    parts = parts_of(tree_of(split, ".", 0))
     a_order = order_within(parts["a_"]["x"].tolist(), call["a_x"].tolist())
     b_order = order_within(parts["b_"]["x"].tolist(), call["b_x"].tolist())
     assert a_order != b_order
@@ -470,7 +487,8 @@ def test_the_parts_of_a_split_pool_read_whole_each_get_their_own_order():
 
 def test_a_split_cuts_one_shuffle_of_the_rows_into_consecutive_parts():
     values = np.arange(10, dtype=np.float32)
-    parts = tree_of(Split(of=Given({"x": values}), parts={"p_": 6, "q_": 4}, cut=AnyRows(), seed=3), ".", 0).value
+    split = Split(of=Given({"x": values}), parts={"p_": 6, "q_": 4}, cut=AnyRows(), seed=3)
+    parts = parts_of(tree_of(split, ".", 0))
     order = np.random.default_rng(fold_in(0, zlib.crc32(b"split"), 3)).permutation(10)
     assert parts["p_"]["x"].tolist() == values[order[:6]].tolist()
     assert parts["q_"]["x"].tolist() == values[order[6:]].tolist()
@@ -478,7 +496,8 @@ def test_a_split_cuts_one_shuffle_of_the_rows_into_consecutive_parts():
 
 def test_a_split_by_class_takes_the_same_count_from_every_class():
     pool = Given({"x": np.arange(18, dtype=np.float32), "label": np.repeat(np.arange(3), 6)})
-    parts = tree_of(Split(of=pool, parts={"p_": 2, "q_": 4}, cut=EachClass(label="label"), seed=0), ".", 0).value
+    split = Split(of=pool, parts={"p_": 2, "q_": 4}, cut=EachClass(label="label"), seed=0)
+    parts = parts_of(tree_of(split, ".", 0))
     assert np.bincount(parts["p_"]["label"]).tolist() == [2, 2, 2]
     assert np.bincount(parts["q_"]["label"]).tolist() == [4, 4, 4]
     assert not set(parts["p_"]["x"].tolist()) & set(parts["q_"]["x"].tolist())
@@ -487,19 +506,20 @@ def test_a_split_by_class_takes_the_same_count_from_every_class():
 def test_a_split_of_tasks_cuts_every_task_with_its_own_seed():
     same = Given({"x": np.arange(12, dtype=np.float32)})
     tree = tree_of(Split(of=Listed(members=(same, same)), parts={"p_": 6, "q_": 6}, cut=AnyRows(), seed=0), ".", 0)
-    assert tree.member(0).value["p_"]["x"].tolist() != tree.member(1).value["p_"]["x"].tolist()
+    first, second = parts_of(member_of(tree, 0)), parts_of(member_of(tree, 1))
+    assert first["p_"]["x"].tolist() != second["p_"]["x"].tolist()
 
 
 def test_starts_flag_the_first_step_of_every_sequence():
     tree = tree_of(WithStarts(of=Given({"x": np.zeros((3, 4), np.float32)}), along="x", name="starts"), ".", 0)
-    assert tree.value[""]["starts"].tolist() == [[1, 0, 0, 0]] * 3
+    assert parts_of(tree)[""]["starts"].tolist() == [[1, 0, 0, 0]] * 3
 
 
 def test_groups_of_tasks_hold_every_task_once():
     tasks = forty_examples_in_eight_tasks()
     groups = tree_of(Groups(of=tasks, count=4, seed=0), ".", 0)
     owner = owners(tasks)
-    held = [{owner[example] for example in examples_of(groups.member(group))} for group in range(4)]
+    held = [{owner[example] for example in examples_of(member_of(groups, group))} for group in range(4)]
     assert sorted(task for found in held for task in found) == list(range(8))
 
 
@@ -795,15 +815,14 @@ def test_pictures_are_the_same_as_torchvision_makes_them_one_by_one(monkeypatch,
     pixels = Normalize(mean=(0.3,) * channels, std=(0.7,) * channels)
     kind = (Mnist if channels == 1 else Cifar10)(train=True, pixels=pixels, cut=cut, spurious_pixel=spurious)
     x, y = load(kind, ".", 0)
-    to_pixels = torchvision.transforms.Compose(
-        [torchvision.transforms.ToTensor(), torchvision.transforms.Normalize(pixels.mean, pixels.std)]
-    )
+    to_tensor = torchvision.transforms.ToTensor()
+    normalize = torchvision.transforms.Normalize(pixels.mean, pixels.std)
     expected = []
     for place in range(20):
         image = raw[place].copy()
         at = ((place % 10) * 10) % image.shape[0]
         image[at, at] = 255 if spurious else image[at, at]
-        expected.append(cuts.cut(cut, to_pixels(Image.fromarray(image)).numpy()))
+        expected.append(cuts.cut(cut, normalize(to_tensor(Image.fromarray(image))).numpy()))
     assert everything(x).tobytes() == np.stack(expected).tobytes() and x.shape == expected[0].shape
     assert everything(y).tolist() == [place % 10 for place in range(20)] and y.dtype == np.int64
 

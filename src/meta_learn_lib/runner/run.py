@@ -125,7 +125,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     first_data = next(stream)
     compiled: Callable[[Env, Env, Env], tuple[Env, Env]] = (
         eqx.filter_jit(one_call_of(experiment), donate="all-except-first")
-        .lower(parameters, begin.state, first_data)
+        .lower(parameters, begin.state, first_data)  # pyright: ignore[reportFunctionMemberAccess]
         .compile()
     )
     training_names = names(begin.state)
@@ -166,7 +166,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         same_draws = draws(experiment.global_seed)
         example_parameters, example_state, example_data = inputs(same_draws, begin.state)
         compiled_sampler: Callable[[Env, Env, Env], Env] = (
-            eqx.filter_jit(only_logs, donate="none").lower(example_parameters, example_state, example_data).compile()
+            eqx.filter_jit(only_logs, donate="none").lower(example_parameters, example_state, example_data).compile()  # pyright: ignore[reportFunctionMemberAccess]
         )
 
         def sample(reached: Checkpoint) -> None:

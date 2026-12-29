@@ -74,7 +74,7 @@ def value_and_last_state[Y](
 
 
 def work_bytes[Y](run: Run[Y], program: Term[tuple[()], Y], parameters: Env, state: Env, data: Env) -> int:
-    compiled = eqx.filter_jit(run, donate="none").lower(program, parameters, state, data).compile()
+    compiled = eqx.filter_jit(run, donate="none").lower(program, parameters, state, data).compile()  # pyright: ignore[reportFunctionMemberAccess]
     return compiled.compiled.memory_analysis().temp_size_in_bytes
 
 
@@ -131,7 +131,7 @@ def test_running_forward_needs_no_more_memory_per_step_than_plain_jax():
         _, state = started(training_step)
         data = random_batches(name="", leading=(steps,), number=1).data
         compiled = jax.jit(train_by_hand).lower(weights_of(state), data["x"], data["y"]).compile()
-        return compiled.memory_analysis().temp_size_in_bytes
+        return compiled.memory_analysis().temp_size_in_bytes  # pyright: ignore[reportOptionalMemberAccess]
 
     growth, _ = bytes_per_training_step(value_and_last_state, "rtrl")
     assert growth <= (bytes_for(MANY) - bytes_for(FEW)) / (MANY - FEW)

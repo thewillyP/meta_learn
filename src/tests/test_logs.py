@@ -94,5 +94,9 @@ def test_a_picture_is_kept_as_numbers_and_drawn_later_as_it_would_be_drawn_live(
     assert run_id == "run"
     for kept, live in ((first, lines(20, 0.1)), (second, lines(100, 0.3))):
         assert (kept.title, kept.series, kept.iteration) == (live.title, live.series, live.iteration)
-        assert kept.drawing.line_names == live.drawing.line_names
+        match kept.drawing:
+            case Lines(line_names=line_names):
+                assert line_names == ("zero", "one")
+            case _:
+                pytest.fail("the lines came back as another kind of drawing")
         assert np.array_equal(pixels_of(kept.drawing), pixels_of(live.drawing))

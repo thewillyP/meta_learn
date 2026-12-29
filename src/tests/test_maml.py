@@ -140,7 +140,9 @@ def test_maml_moves_the_start_weights_by_the_gradient_through_the_inner_steps(th
     data = task_batches(leading=(OUTER_STEPS,))
     everything = recordwise().mappend(parameters, data)
     (after, _), _ = eqx.filter_jit(build(program).step.arrow.run)((everything, (state, ()))).value
-    outer_steps = [{name: array[number] for name, array in data.data.items()} for number in range(OUTER_STEPS)]
+    outer_steps: list[dict[str, jax.Array]] = [
+        {name: array[number] for name, array in data.data.items()} for number in range(OUTER_STEPS)
+    ]
     true = maml_by_hand(weights_of(state), outer_steps, keep)
     first_order = maml_by_hand(weights_of(state), outer_steps, stop)
     for name, found in weights_of(after).items():

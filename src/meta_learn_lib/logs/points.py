@@ -29,7 +29,7 @@ def points_sink(place: UPath, run_id: str) -> Generator[Logging]:
 
         def write(picture: Picture) -> None:
             name = quote(f"{picture.iteration}/{picture.title}/{picture.series}", safe="")
-            h5io.write_hdf5(file, converter.unstructure(picture), title=name, overwrite="update", compression=0)
+            h5io.write_hdf5(file, converter.unstructure(picture), title=name, overwrite="update", compression=0)  # pyright: ignore[reportArgumentType]
             file.flush()
 
         def flush() -> None:
@@ -42,5 +42,5 @@ def points_sink(place: UPath, run_id: str) -> Generator[Logging]:
 def saved_pictures(path: UPath) -> tuple[str, list[Picture]]:
     converter = picture_converter()
     with path.open("rb") as source, h5py.File(source, "r") as file:
-        pictures = [converter.structure(h5io.read_hdf5(file, title=name), Picture) for name in file]
+        pictures = [converter.structure(h5io.read_hdf5(file, title=name), Picture) for name in file.keys()]
         return str(file.attrs["task_id"]), sorted(pictures, key=lambda picture: picture.iteration)

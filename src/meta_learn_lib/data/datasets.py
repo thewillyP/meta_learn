@@ -376,32 +376,32 @@ def center_points(kind: Centers, grid_size: int, rng: np.random.Generator) -> np
 
 
 @overload
-def image_files(kind: Mnist, root: str) -> torchvision.datasets.VisionDataset:
+def image_files(kind: Mnist, root: str) -> torchvision.datasets.MNIST:
     return torchvision.datasets.MNIST(root=root, train=kind.train, download=True)
 
 
 @overload
-def image_files(kind: FashionMnist, root: str) -> torchvision.datasets.VisionDataset:
+def image_files(kind: FashionMnist, root: str) -> torchvision.datasets.FashionMNIST:
     return torchvision.datasets.FashionMNIST(root=root, train=kind.train, download=True)
 
 
 @overload
-def image_files(kind: Cifar10, root: str) -> torchvision.datasets.VisionDataset:
+def image_files(kind: Cifar10, root: str) -> torchvision.datasets.CIFAR10:
     return torchvision.datasets.CIFAR10(root=root, train=kind.train, download=True)
 
 
 @overload
-def image_files(kind: Cifar100, root: str) -> torchvision.datasets.VisionDataset:
+def image_files(kind: Cifar100, root: str) -> torchvision.datasets.CIFAR100:
     return torchvision.datasets.CIFAR100(root=root, train=kind.train, download=True)
 
 
 @overload
-def image_files(kind: ImageFiles, root: str) -> torchvision.datasets.VisionDataset:
+def image_files(kind: ImageFiles, root: str) -> torchvision.datasets.MNIST | torchvision.datasets.CIFAR10:
     raise TypeError(f"no image files for {type(kind).__name__}")
 
 
 @dispatch
-def image_files(kind: ImageFiles, root: str) -> torchvision.datasets.VisionDataset:
+def image_files(kind: ImageFiles, root: str) -> torchvision.datasets.MNIST | torchvision.datasets.CIFAR10:
     raise TypeError(f"no image files for {type(kind).__name__}")
 
 
