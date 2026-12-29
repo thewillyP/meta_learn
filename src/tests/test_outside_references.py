@@ -1,32 +1,48 @@
 import math
+from collections.abc import Callable
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 from jax.scipy.special import entr
 
 from meta_learn_lib.blocks.classifiers import classifier
 from meta_learn_lib.blocks.labels import Integers, Probabilities
 from meta_learn_lib.blocks.readouts import linear_readout
-from meta_learn_lib.blocks.rnn import lstm_layer, rnn_layer
-from meta_learn_lib.choices.clips import HardClipElementwise
-from meta_learn_lib.choices.initializers import Constant
+from meta_learn_lib.blocks.rnn import (
+    GRU_LAYER_CARRIED,
+    GRU_LAYER_WEIGHTS,
+    LSTM_LAYER_CARRIED,
+    LSTM_LAYER_WEIGHTS,
+    gru_layer,
+    lstm_layer,
+    rnn_layer,
+)
+from meta_learn_lib.choices.activations import Relu, activation
+from meta_learn_lib.choices.clips import HardClip, HardClipElementwise
+from meta_learn_lib.choices.initializers import Constant, LecunNormal, Zeros
+from meta_learn_lib.choices.priors import GaussianPrior
+from meta_learn_lib.choices.reductions import PerExample
 from meta_learn_lib.choices.starters import Fresh
-from meta_learn_lib.data.datasets import DelayAdd, load
+from meta_learn_lib.data.datasets import DelayAdd, Everywhere, Sos, load
+from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.reset_schedule import Always
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.language.init import init_and_start
 from meta_learn_lib.language.run import run_once
 from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import PRNG
-from meta_learn_lib.library.layers import source
+from meta_learn_lib.library.layers import bias, gaussian_sample, linear, source
 from meta_learn_lib.library.learning_rules import rtrl
-from meta_learn_lib.library.losses import masked_mean
+from meta_learn_lib.library.losses import bernoulli, kl_gaussian, masked_mean
 from meta_learn_lib.library.optimizers import adam, sgd
 from meta_learn_lib.library.reparametrizations import gradient_clip
-from meta_learn_lib.library.wiring import fst, log, total
+from meta_learn_lib.library.wiring import add, copy, fst, halves, identity, log, paired, total
 
 from .by_hand import weights_of
 from .small_programs import CELL_WEIGHTS, PER_EXAMPLE, WEIGHTS, one_training_step, started
@@ -40,6 +56,12 @@ LETTER_UNITS, LETTER_WINDOW, LETTER_WINDOWS = 10, 25, 100
 LETTER_RATE, LETTER_CLIP = 0.01, 5.0
 
 BIT_UNITS, BITS, STREAMS, STARTS = 12, 4000, 8, 8
+
+EMBEDDING, GATED_UNITS, GATED_STREAMS, GATED_WINDOW, GATED_WINDOWS = 8, 10, 4, 12, 60
+GATED_RATE, GATED_CLIP = 2.0, 0.25
+
+PIXELS, VAE_UNITS, VAE_LATENT, VAE_BATCH, VAE_STEPS = 784, 400, 20, 32, 40
+VAE_RATE = 1e-3
 
 letter_cell = source("x", (len(LETTERS),)) >> rnn_layer(n_in=len(LETTERS), hidden=LETTER_UNITS)
 bit_cell = source("x", (2,)) >> rnn_layer(n_in=2, hidden=BIT_UNITS)
@@ -260,3 +282,284 @@ def test_rtrl_learns_both_delays_one_step_at_a_time_and_backpropagation_cut_at_e
     knows_the_first_delay = best_loss(jnp.mean(chance_of_one, axis=1))
     assert loss_at_the_end(bit_cell.gradient(RTRL)) < knows_both_delays + 0.02
     assert loss_at_the_end(bit_cell) > knows_the_first_delay
+
+
+# From the PyTorch examples, Copyright (c) 2017, Pytorch contributors, BSD 3-Clause License: the model and the
+# training loop of the word language model, without dropout,
+# https://github.com/pytorch/examples/blob/28d16ffaa50702f18cae7eba7c67bf03794770cd/word_language_model/model.py
+# https://github.com/pytorch/examples/blob/28d16ffaa50702f18cae7eba7c67bf03794770cd/word_language_model/main.py
+class RNNModel(nn.Module):
+    def __init__(self, rnn_type, ntoken, ninp, nhid, nlayers):
+        super().__init__()
+        self.ntoken = ntoken
+        self.encoder = nn.Embedding(ntoken, ninp)
+        self.rnn = getattr(nn, rnn_type)(ninp, nhid, nlayers)
+        self.decoder = nn.Linear(nhid, ntoken)
+        self.rnn_type = rnn_type
+        self.nhid = nhid
+        self.nlayers = nlayers
+
+    def forward(self, input, hidden):
+        emb = self.encoder(input)
+        output, hidden = self.rnn(emb, hidden)
+        decoded = self.decoder(output)
+        decoded = decoded.view(-1, self.ntoken)
+        return F.log_softmax(decoded, dim=1), hidden
+
+    def init_hidden(self, bsz):
+        weight = next(self.parameters())
+        if self.rnn_type == "LSTM":
+            return (
+                weight.new_zeros(self.nlayers, bsz, self.nhid),
+                weight.new_zeros(self.nlayers, bsz, self.nhid),
+            )
+        else:
+            return weight.new_zeros(self.nlayers, bsz, self.nhid)
+
+
+def repackage_hidden(h):
+    if isinstance(h, torch.Tensor):
+        return h.detach()
+    else:
+        return tuple(repackage_hidden(v) for v in h)
+
+
+def pytorchs_language_model_step(model, hidden, data, targets, clip, lr):
+    model.zero_grad()
+    hidden = repackage_hidden(hidden)
+    output, hidden = model(data, hidden)
+    loss = nn.NLLLoss()(output, targets)
+    loss.backward()
+    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
+    for p in model.parameters():
+        p.data.add_(p.grad, alpha=-lr)
+    return loss.item(), norm.item(), hidden
+
+
+def as_torch(array: jax.Array) -> torch.Tensor:
+    return torch.tensor(np.asarray(array))
+
+
+def gru_in_pytorchs_order(record: Env) -> dict[str, torch.Tensor]:
+    cell = record.grus["gru"]
+    assert cell.bias is not None and cell.bias_n is not None
+    return {
+        "rnn.weight_ih_l0": as_torch(cell.weight_ih),
+        "rnn.weight_hh_l0": as_torch(cell.weight_hh),
+        "rnn.bias_ih_l0": as_torch(cell.bias),
+        "rnn.bias_hh_l0": as_torch(jnp.concatenate([jnp.zeros(2 * GATED_UNITS), cell.bias_n])),
+    }
+
+
+def lstm_in_pytorchs_order(record: Env) -> dict[str, torch.Tensor]:
+    cell = record.lstms["lstm"]
+    assert cell.bias is not None
+    return {
+        "rnn.weight_ih_l0": as_torch(cell.weight_ih),
+        "rnn.weight_hh_l0": as_torch(cell.weight_hh),
+        "rnn.bias_ih_l0": as_torch(cell.bias),
+        "rnn.bias_hh_l0": torch.zeros(4 * GATED_UNITS),
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "layer", "cell_weights", "carried", "cell_in_pytorchs_order"),
+    [
+        ("GRU", gru_layer, GRU_LAYER_WEIGHTS, GRU_LAYER_CARRIED, gru_in_pytorchs_order),
+        ("LSTM", lstm_layer, LSTM_LAYER_WEIGHTS, LSTM_LAYER_CARRIED, lstm_in_pytorchs_order),
+    ],
+    ids=["gru", "lstm"],
+)
+def test_training_on_text_equals_the_word_language_model_of_the_pytorch_examples(
+    kind: str,
+    layer: Callable[[int, int], Term[jax.Array, jax.Array]],
+    cell_weights: frozenset[str],
+    carried: frozenset[str],
+    cell_in_pytorchs_order: Callable[[Env], dict[str, torch.Tensor]],
+):
+    trained = cell_weights | {"embedding", "V", "c"}
+    text = np.resize(NUMBERS, (GATED_STREAMS, GATED_WINDOWS * GATED_WINDOW + 1))
+    text = np.stack([np.roll(stream, 7 * place) for place, stream in enumerate(text)])
+    letters = text[:, :-1].reshape(GATED_STREAMS, GATED_WINDOWS, GATED_WINDOW).swapaxes(0, 1)
+    next_letters = text[:, 1:].reshape(GATED_STREAMS, GATED_WINDOWS, GATED_WINDOW).swapaxes(0, 1)
+    loss = (
+        classifier(
+            features=source("x", (len(LETTERS),))
+            >> linear(n_in=len(LETTERS), n=EMBEDDING, weights=("embedding", LecunNormal()))
+            >> layer(EMBEDDING, GATED_UNITS),
+            readout=linear_readout(n_in=GATED_UNITS, classes=len(LETTERS)),
+            target="y",
+            label_mask=-1.0,
+            labels=Integers(),
+        )
+        .scan(to_scan=EVERY_STEP, length=GATED_WINDOW)
+        .batch(to_map=EVERY_STEP | carried, size=GATED_STREAMS, shared_gradient=SummedInside())
+        >> fst()
+        >> masked_mean()
+        >> log("loss")
+    )
+    learner = sgd(
+        trained=(trained, Fresh()),
+        learning_rate=("lr", Constant(GATED_RATE)),
+        weight_decay=("wd", Constant(0.0)),
+        momentum=("mom", Constant(0.0)),
+        optstate="opt",
+    )
+    clip = gradient_clip(names=trained, kind=HardClip(threshold=GATED_CLIP), memory="clip")
+    program = one_training_step(loss.reparam(clip), learner).scan(to_scan=EVERY_STEP, length=GATED_WINDOWS)
+    parameters, state = started(program)
+    data = {"x": jnp.eye(len(LETTERS))[letters], "y": jnp.asarray(next_letters)}
+    after, _, logs = eqx.filter_jit(run_once)(program, parameters, state, data)
+
+    def in_pytorchs_order(record: Env) -> dict[str, torch.Tensor]:
+        return cell_in_pytorchs_order(record) | {
+            "encoder.weight": as_torch(record.linears["embedding"].weight.T),
+            "decoder.weight": as_torch(record.linears["V"].weight),
+            "decoder.bias": as_torch(record.biases["c"]),
+        }
+
+    model = RNNModel(kind, len(LETTERS), EMBEDDING, GATED_UNITS, 1).double()
+    model.load_state_dict(in_pytorchs_order(state))
+    # PyTorch adds two biases where one is enough: what is zero in the second one stays zero.
+    second_bias = model.rnn.bias_hh_l0
+    needed = second_bias.detach() != 0
+    second_bias.register_hook(lambda grad: grad * needed)
+    hidden = model.init_hidden(GATED_STREAMS)
+    true_losses, norms = [], []
+    for inputs, targets in zip(letters, next_letters):
+        true_loss, norm, hidden = pytorchs_language_model_step(
+            model, hidden, torch.tensor(inputs.T), torch.tensor(targets.T).reshape(-1), GATED_CLIP, GATED_RATE
+        )
+        true_losses.append(true_loss)
+        norms.append(norm)
+
+    # The clip of PyTorch adds 1e-6 to the norm it divides by, so the two are not equal to the last digit.
+    clipped = [norm > GATED_CLIP for norm in norms]
+    assert any(clipped) and not all(clipped)
+    assert true_losses[-1] < 0.6 * true_losses[0]
+    assert np.allclose(logs["loss"], true_losses, rtol=1e-5, atol=0)
+    true = model.state_dict()
+    for name, found in in_pytorchs_order(after).items():
+        assert np.allclose(found, true[name], rtol=0, atol=1e-4)
+
+
+# From the PyTorch examples, Copyright (c) 2017, Pytorch contributors, BSD 3-Clause License: the VAE, its loss and
+# its training step, with the noise handed in instead of drawn,
+# https://github.com/pytorch/examples/blob/fcce71c1f0ae34bef104aeea8e0e008ea58058a8/vae/main.py
+class VAE(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        self.fc1 = nn.Linear(784, 400)
+        self.fc21 = nn.Linear(400, 20)
+        self.fc22 = nn.Linear(400, 20)
+        self.fc3 = nn.Linear(20, 400)
+        self.fc4 = nn.Linear(400, 784)
+
+    def encode(self, x):
+        h1 = F.relu(self.fc1(x))
+        return self.fc21(h1), self.fc22(h1)
+
+    def reparameterize(self, mu, logvar, eps):
+        std = torch.exp(0.5 * logvar)
+        return mu + eps * std
+
+    def decode(self, z):
+        h3 = F.relu(self.fc3(z))
+        return torch.sigmoid(self.fc4(h3))
+
+    def forward(self, x, eps):
+        mu, logvar = self.encode(x.view(-1, 784))
+        z = self.reparameterize(mu, logvar, eps)
+        return self.decode(z), mu, logvar
+
+
+def pytorchs_vae_loss(recon_x, x, mu, logvar):
+    BCE = F.binary_cross_entropy(recon_x, x.view(-1, 784), reduction="sum")
+    KLD = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp())
+    return BCE + KLD
+
+
+def test_training_a_vae_equals_the_vae_of_the_pytorch_examples():
+    crosses = Sos(
+        grid_size=28,
+        sigma_x=1.0,
+        sigma_y=1.0,
+        centers=Everywhere(count=VAE_BATCH * VAE_STEPS),
+        seed=0,
+    )
+    pictures, _ = load(crosses, ".", 0)
+    images = np.asarray(pictures.examples(np.arange(VAE_BATCH * VAE_STEPS)), dtype=np.float64)
+    images = images.reshape(VAE_STEPS, VAE_BATCH, PIXELS)
+
+    def dense(n_in: int, n: int, name: str) -> Term[jax.Array, jax.Array]:
+        return linear(n_in=n_in, n=n, weights=(name, LecunNormal())) >> bias(
+            shape=(n,), offset=(f"{name}_bias", Zeros())
+        )
+
+    image = source("image", (PIXELS,))
+    encoder = dense(PIXELS, VAE_UNITS, "fc1") >> activation(Relu()) >> dense(VAE_UNITS, 2 * VAE_LATENT, "fc2")
+    decoder = dense(VAE_LATENT, VAE_UNITS, "fc3") >> activation(Relu()) >> dense(VAE_UNITS, PIXELS, "fc4")
+    reconstruction = paired(main=gaussian_sample("noise") >> decoder, other=image) >> bernoulli(
+        mask_value=-1.0,
+        reduction=PerExample(),
+    )
+    divergence = paired(main=identity(), other=image) >> kl_gaussian(
+        prior=GaussianPrior(mu=0.0, log_var=0.0),
+        mask_value=-1.0,
+        reduction=PerExample(),
+    )
+    loss = (
+        (image >> encoder >> halves() >> copy() >> (reconstruction @ divergence)).batch(
+            to_map=frozenset({"image", "noise"}),
+            size=VAE_BATCH,
+            shared_gradient=SummedInside(),
+        )
+        >> ((fst() >> total()) @ (fst() >> total()))
+        >> add()
+        >> log("loss")
+    )
+    layers = ("fc1", "fc2", "fc3", "fc4")
+    learner = adam(
+        trained=(frozenset(layers) | {f"{name}_bias" for name in layers}, Fresh()),
+        learning_rate=("lr", Constant(VAE_RATE)),
+        weight_decay=("wd", Constant(0.0)),
+        momentum=("mom", Constant(0.9)),
+        optstate="opt",
+        b2=0.999,
+        eps=1e-8,
+        eps_root=0.0,
+    )
+    program = one_training_step(loss, learner).scan(to_scan=frozenset({"image"}), length=VAE_STEPS)
+    parameters, state = started(program)
+    after, _, logs = eqx.filter_jit(run_once)(program, parameters, state, {"image": jnp.asarray(images)})
+
+    def in_pytorchs_order(record: Env) -> dict[str, torch.Tensor]:
+        weight = {name: as_torch(record.linears[name].weight) for name in layers}
+        offset = {name: as_torch(record.biases[f"{name}_bias"]) for name in layers}
+        weight["fc21"], weight["fc22"] = weight.pop("fc2").chunk(2)
+        offset["fc21"], offset["fc22"] = offset.pop("fc2").chunk(2)
+        return {f"{name}.weight": w for name, w in weight.items()} | {f"{name}.bias": b for name, b in offset.items()}
+
+    def drawn(keys: jax.Array, _: None) -> tuple[jax.Array, jax.Array]:
+        now, later = jax.vmap(jax.random.split, out_axes=1)(keys)
+        return later, jax.vmap(lambda key: jax.random.normal(key, (VAE_LATENT,)))(now)
+
+    _, noise = jax.lax.scan(drawn, state.prngs["noise"], None, length=VAE_STEPS)
+    model = VAE().double()
+    model.load_state_dict(in_pytorchs_order(state))
+    optimizer = torch.optim.Adam(model.parameters(), lr=VAE_RATE)
+    true_losses = []
+    for data, eps in zip(torch.tensor(images), as_torch(noise)):
+        optimizer.zero_grad()
+        recon_batch, mu, logvar = model(data, eps)
+        true_loss = pytorchs_vae_loss(recon_batch, data, mu, logvar)
+        true_loss.backward()
+        true_losses.append(true_loss.item())
+        optimizer.step()
+
+    assert true_losses[-1] < 0.6 * true_losses[0]
+    assert np.allclose(logs["loss"], true_losses, rtol=1e-10, atol=0)
+    true = model.state_dict()
+    for name, found in in_pytorchs_order(after).items():
+        assert np.allclose(found, true[name], rtol=0, atol=1e-10)
