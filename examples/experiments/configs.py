@@ -274,6 +274,121 @@ RNN32_BASELINE_TRIAL = Trial(
     evaluations=OHO_RNN32_EVALUATIONS,
 )
 
+BARE_WEIGHTS = RNN32_WEIGHTS
+BARE_CARRIED = RNN32_CARRIED
+BARE_OWN = RNN32_MAPPED | PASS_OWN
+BARE_META_TARGETS = frozenset({"lr"})
+
+bare_training = batched_loss(
+    example=rnn32_example,
+    mapped=RNN32_MAPPED,
+    size=RNN32_TRAIN_BATCH,
+    shared_gradient=SummedInside(),
+    reduce=log_accuracy() >> masked_mean(),
+)
+bare_validation = batched_loss(
+    example=rnn32_example,
+    mapped=RNN32_MAPPED,
+    size=RNN32_VALIDATION_BATCH,
+    shared_gradient=SummedInside(),
+    reduce=log_accuracy() >> masked_mean(),
+)
+bare_test = batched_loss(
+    example=rnn32_example,
+    mapped=RNN32_MAPPED,
+    size=RNN32_TEST_BATCH,
+    shared_gradient=SummedInside(),
+    reduce=log_accuracy() >> masked_mean(),
+)
+bare_inner = sgd(
+    trained=(BARE_WEIGHTS, Fresh()),
+    learning_rate=("lr", Constant(0.01)),
+    weight_decay=("wd", Constant(0.0)),
+    momentum=("mom", Constant(0.0)),
+    optstate="opt",
+)
+bare_meta = projected(
+    opt=gradient_logged(
+        opt=sgd(
+            trained=(BARE_META_TARGETS, Fresh()),
+            learning_rate=("meta_lr", Constant(0.00001)),
+            weight_decay=("meta_wd", Constant(0.0)),
+            momentum=("meta_mom", Constant(0.0)),
+            optstate="meta_opt",
+        ),
+        logs=(("hypergradient", Values()),),
+    ),
+    names=BARE_META_TARGETS,
+    low=0.0,
+    high=math.inf,
+)
+oho_rnn_bare = oho(
+    training=bare_training,
+    validation=bare_validation,
+    test=bare_test,
+    weights=BARE_WEIGHTS,
+    train_to_reset=BARE_CARRIED,
+    validation_to_reset=BARE_CARRIED,
+    test_to_reset=BARE_CARRIED,
+    train_own=BARE_OWN,
+    validation_own=BARE_OWN,
+    test_own=BARE_OWN,
+    targets=BARE_META_TARGETS,
+    inner=bare_inner,
+    inner_steps=Once(),
+    rule=rtrl(
+        targets=BARE_META_TARGETS,
+        states=BARE_WEIGHTS,
+        influence="influence_of_lr",
+    ),
+    after_step=influence_observed(
+        influence="influence_of_lr",
+        targets=BARE_META_TARGETS,
+        logs=(("influence_norm", L2()),),
+    ),
+    meta=bare_meta,
+)
+OHO_RNN_BARE = Experiment(
+    program=oho_rnn_bare,
+    streams=(rnn32_train_stream, rnn32_validation_stream, rnn32_test_stream),
+    root=DATA_ROOT,
+    steps_per_call=500,
+    calls=10,
+    global_seed=14,
+    parameter_seed=1,
+    loader_seed=1,
+    prefetch_buffer_size=2,
+    loader_workers=0,
+    must_stay_finite=frozenset({TRAIN_LOSS}),
+    checkpoints_per_run=CHECKPOINTS_PER_RUN,
+    checkpoint_root=CHECKPOINT_ROOT,
+    log_every=1,
+    log_title="oho_rnn_bare",
+    logs=(
+        Hdf5Log(directory=LOG_ROOT, server=LOG_SERVER),
+        PointsLog(directory=LOG_ROOT, server=LOG_SERVER),
+    ),
+    samplers=(),
+)
+OHO_RNN_BARE_EVALUATIONS = evaluated_once(
+    training=OHO_RNN_BARE,
+    example=rnn32_example,
+    mapped=RNN32_MAPPED,
+    batch=RNN32_TEST_BATCH,
+    reduce=log_accuracy() >> masked_mean(),
+    to_reset=BARE_CARRIED,
+    own=BARE_OWN,
+    sets=(
+        WholeSet(stream=rnn32_train_stream, size=RNN32_TRAIN_POOL),
+        WholeSet(stream=rnn32_validation_stream, size=RNN32_VALIDATION_POOL),
+        WholeSet(stream=rnn32_test_stream, size=RNN32_TEST_POOL),
+    ),
+)
+OHO_RNN_BARE_TRIAL = Trial(
+    training=OHO_RNN_BARE,
+    evaluations=OHO_RNN_BARE_EVALUATIONS,
+)
+
 VAE_LATENT = 2
 VAE_PRIOR = GaussianPrior(mu=0.0, log_var=0.0)
 VAE_TRAIN_BATCH = 1000
