@@ -393,6 +393,26 @@ OHO_RNN_BARE_TRIAL = Trial(
     training=OHO_RNN_BARE,
     evaluations=OHO_RNN_BARE_EVALUATIONS,
 )
+rnn_bare_baseline = baseline(
+    training=bare_training,
+    validation=bare_validation,
+    test=bare_test,
+    weights=BARE_WEIGHTS,
+    train_to_reset=BARE_CARRIED,
+    validation_to_reset=BARE_CARRIED,
+    test_to_reset=BARE_CARRIED,
+    train_own=BARE_OWN,
+    validation_own=BARE_OWN,
+    test_own=BARE_OWN,
+    learner=bare_inner,
+)
+RNN_BARE_BASELINE_TRIAL = Trial(
+    training=replace(
+        OHO_RNN_BARE,
+        program=rnn_bare_baseline,
+    ),
+    evaluations=OHO_RNN_BARE_EVALUATIONS,
+)
 
 VAE_LATENT = 2
 VAE_PRIOR = GaussianPrior(mu=0.0, log_var=0.0)
