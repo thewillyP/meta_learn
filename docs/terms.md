@@ -264,7 +264,7 @@ Names are explicit, so you can see them. But a missing name is a valid program t
 | losses | `squared_error` `cross_entropy` `cross_entropy_with_integer_labels` `bernoulli` `kl_gaussian` `kl_sampled`, then `masked_mean` |
 | wiring | `source` `paired` `concat` `add` `copy` `fst` `drop` `first` `last` `total` `average` `reshape` `halves` `log` `seed` |
 | learners | `sgd` `sgd_normalized` `adam` `multiplicative_descent` `exponentiated_gradient_descent` `frozen`, changed by `first_order` `projected` `gradient_logged` |
-| gradient rules | `rtrl` `uoro` `rflo` `truncated`, changed by `changed` `finite_difference` `smoothed` |
+| gradient rules | `rtrl` `uoro` `rflo` `truncated`, changed by `changed` `finite_difference` `lanczos_clipped` `smoothed` |
 | changes to weights and gradients | `gradient_clip` `gradient_scale` `low_rank` `broadcast`, and `elementwise` with `Softplus` `SoftClamp` `SoftRelu` `HardRelu` `SiluPositive` `Squared` |
 | running | `init_and_start` `run_once` |
 | where states start | `Stored` a parameter, `Fresh` drawn anew, `Centered` a parameter plus noise |

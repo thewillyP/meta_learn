@@ -9,6 +9,7 @@ from .choices.activations import Relu, Sigmoid, Softmax, Tanh, activation
 from .choices.augmentations import HorizontalFlip, RandomCrop
 from .choices.clips import HardClip, HardClipElementwise, SoftClip, SoftNormClip
 from .choices.cuts import Patches, Whole
+from .choices.influence_clips import Highest, HowManyClipped, Lowest
 from .choices.initializers import Constant, LecunNormal, Normal, Orthogonal, PytorchBias, PytorchUniform, Zeros
 from .choices.momenta import AdamMoments, HeavyBall
 from .choices.norms import GroupNorm, LayerNorm, NoNorm
@@ -58,7 +59,16 @@ from .library.layers import (
     tick,
     weighted,
 )
-from .library.learning_rules import changed, finite_difference, rflo, rtrl, smoothed, truncated, uoro
+from .library.learning_rules import (
+    changed,
+    finite_difference,
+    lanczos_clipped,
+    rflo,
+    rtrl,
+    smoothed,
+    truncated,
+    uoro,
+)
 from .library.losses import (
     accuracy,
     accuracy_with_integer_labels,
@@ -129,7 +139,9 @@ __all__ = [
     "HardRelu",
     "HeavyBall",
     "HeldUntil",
+    "Highest",
     "HorizontalFlip",
+    "HowManyClipped",
     "Integers",
     "JACOBIAN",
     "L2",
@@ -138,6 +150,7 @@ __all__ = [
     "LecunNormal",
     "Lift",
     "Log",
+    "Lowest",
     "Mixed",
     "NoNorm",
     "Normal",
@@ -229,6 +242,7 @@ __all__ = [
     "keep_left",
     "kl_gaussian",
     "kl_sampled",
+    "lanczos_clipped",
     "last",
     "layout",
     "leaky",

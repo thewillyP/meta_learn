@@ -7,6 +7,7 @@ from ..backend.combinators import batch, borrow, learn, reset, scan
 from ..category.lib_types import Proxy
 from ..category.mealy import Mealy, lift
 from ..category.writer import Writer, pure
+from ..choices.influence_clips import NotClipped
 from ..choices.products import Exact
 from ..environment.env import Env
 from ..environment.learning_rule import RuleInput
@@ -104,6 +105,7 @@ def build[X, Y](t: Gradient[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]
             cell=build(t.cell),
             changes=(),
             product=Exact(),
+            clip=NotClipped(),
         )
     )
 

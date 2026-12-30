@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import reduce
 from typing import Callable
 import equinox as eqx
@@ -7,13 +7,15 @@ import jax.flatten_util
 import jax.numpy as jnp
 import optax
 from donotation import do
+from matfree import decomp
 from pyrsistent import pmap
 
 from ..category.lens import Lens
 from ..category.lib_types import Proxy, Unit
 from ..category.mealy import Mealy
 from ..category.paralens import ParaLens
-from ..category.writer import pure
+from ..category.writer import Writer, pure, tell
+from ..choices.influence_clips import EigenvalueLog, Highest, HowManyClipped, LanczosClip, Lowest, NotClipped
 from ..choices.initializers import Init, initializer
 from ..choices.products import Exact, FiniteDifference, Leak, ProbeStep, probe_step
 from ..choices.starters import no_state
@@ -44,6 +46,7 @@ def rtrl_like[X, Y](
     targets: frozenset[str],
     states: frozenset[str],
     influence: frozenset[str],
+    pushed_columns: Callable[[jax.Array, St], jax.Array],
     update_influence: Callable[
         [
             Par,
@@ -61,97 +64,167 @@ def rtrl_like[X, Y](
     without_targets = without_keys(targets)
     only_states = restrict_keys(states)
     without_states = without_keys(states)
-    only_influence = restrict_keys(influence)
-    without_influence = without_keys(influence)
-    only_states_and_influence = restrict_keys(states | influence)
+    match rule_input.clip:
+        case NotClipped():
+            memory = influence
+        case LanczosClip(prng=prng):
+            memory = influence | {prng}
+    only_influence = restrict_keys(memory)
+    without_influence = without_keys(memory)
+    only_states_and_influence = restrict_keys(states | memory)
+
+    @dataclass(frozen=True)
+    class Step:
+        pull: Callable[[tuple[St, Y]], Writer[Log, tuple[Par, tuple[St, X]]]]
+        push: Callable[[jax.Array, jax.Array], jax.Array]
 
     @do()
     def run(params_state_x: tuple[Par, tuple[St, X]]):
         params, (whole_state, x) = params_state_x
         cell_state = without_influence(whole_state)
-        influence_state = only_influence(whole_state)
         scale, shift = reduce(
             lambda so_far, change: step_change(change)(cell_state, *so_far),
             rule_input.changes,
             (1.0, 0.0),
         )
-
-        def changed_credit[T](credit: T) -> tuple[T, T]:
-            return jax.tree.map(lambda g: scale * g, credit), jax.tree.map(lambda g: shift * g, credit)
-
+        tracked = to_vector(only_states(cell_state))
         _, vec_to_tracked = jax.flatten_util.ravel_pytree(eqx.filter(only_states(cell_state), eqx.is_inexact_array))
         _, vec_to_target = jax.flatten_util.ravel_pytree(eqx.filter(only_targets(params), eqx.is_inexact_array))
         (next_cell_state, y), cell_pull_back = yield from cell.step.arrow.run((params, (cell_state, x)))
-
-        @do()
-        def pull_back(grads: tuple[St, Y]):
-            grad_next_state, grad_y = grads
-            grad_into_cell, grad_around_cell = changed_credit(only_states(grad_next_state))
-            grad_next_into_cell = merge(without_states(grad_next_state), grad_into_cell)
-            grad_params, (grad_state, grad_x) = yield from cell_pull_back((grad_next_into_cell, grad_y))
-            match rule_input.product:
-                case Leak(name):
-                    alpha = params.scalars[name]
-                    grad_through_leak = jax.tree.map(lambda g: (1 - alpha) * g, grad_into_cell)
-                    grad_through_cell = merge(without_states(grad_state), grad_through_leak)
-                case Exact() | FiniteDifference():
-                    grad_through_cell = grad_state
-            return pure(Proxy[Log](), (grad_params, (merge(grad_through_cell, grad_around_cell), grad_x)))
-
+        influence_state = only_influence(whole_state)
         zero_other_params = zero_cotangent_like(without_targets(params))
         zero_untracked_state = zero_cotangent_like(without_states(cell_state))
         zero_untracked_next_state = zero_cotangent_like(without_states(next_cell_state))
         zero_x = zero_cotangent_like(x)
         zero_y = zero_cotangent_like(y)
 
-        def grad_through_step(grad_next_tracked: jax.Array) -> jax.Array:
+        def credit_through(
+            pull: Callable[[tuple[St, Y]], Writer[Log, tuple[Par, tuple[St, X]]]],
+            grad_next_tracked: jax.Array,
+        ) -> tuple[jax.Array, jax.Array]:
             grad_next_cell_state = merge(vec_to_tracked(grad_next_tracked), zero_untracked_next_state)
-            grad_params, _ = pull_back((grad_next_cell_state, zero_y)).value
+            grad_params, (grad_state, _) = pull((grad_next_cell_state, zero_y)).value
             grad_targets, _ = jax.flatten_util.ravel_pytree(only_targets(grad_params))
-            return grad_targets
+            grad_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_state))
+            return grad_targets, grad_tracked
+
+        def flipped(
+            pull: Callable[[tuple[St, Y]], Writer[Log, tuple[Par, tuple[St, X]]]],
+        ) -> Callable[[jax.Array, jax.Array], jax.Array]:
+            push_forward = jax.linear_transpose(
+                lambda grads: pull(grads).value,
+                zero_cotangent_like((next_cell_state, y)),
+            )
+
+            def push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
+                delta_params = merge(zero_other_params, vec_to_target(delta_targets))
+                delta_cell_state = merge(vec_to_tracked(delta_tracked), zero_untracked_state)
+                ((delta_next_state, _),) = push_forward((delta_params, (delta_cell_state, zero_x)))
+                delta_next_tracked, _ = jax.flatten_util.ravel_pytree(only_states(delta_next_state))
+                return delta_next_tracked
+
+            return push
+
+        def rerouted(inner_step: Step, route: Callable[[jax.Array], tuple[jax.Array, jax.Array]]) -> Step:
+            joined = jax.linear_transpose(route, tracked.vector)
+
+            @do()
+            def pull(grads: tuple[St, Y]):
+                grad_next_state, grad_y = grads
+                grad_next_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_next_state))
+                into_step, around_step = route(grad_next_tracked)
+                grad_into_step = merge(without_states(grad_next_state), vec_to_tracked(into_step))
+                grad_params, (grad_state, grad_x) = yield from inner_step.pull((grad_into_step, grad_y))
+                return pure(Proxy[Log](), (grad_params, (merge(grad_state, vec_to_tracked(around_step)), grad_x)))
+
+            def push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
+                (delta_next_tracked,) = joined((inner_step.push(delta_targets, delta_tracked), delta_tracked))
+                return delta_next_tracked
+
+            return Step(pull=pull, push=push)
 
         match rule_input.product:
-            case Exact() | Leak():
-                push_forward = jax.linear_transpose(
-                    lambda grads: pull_back(grads).value,
-                    zero_cotangent_like((next_cell_state, y)),
-                )
+            case Exact():
+                step = Step(pull=cell_pull_back, push=flipped(cell_pull_back))
 
-                def exact_through_step(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
-                    delta_params = merge(zero_other_params, vec_to_target(delta_targets))
-                    delta_cell_state = merge(vec_to_tracked(delta_tracked), zero_untracked_state)
-                    ((delta_next_state, _),) = push_forward((delta_params, (delta_cell_state, zero_x)))
-                    delta_next_tracked, _ = jax.flatten_util.ravel_pytree(only_states(delta_next_state))
-                    return delta_next_tracked
+            case Leak(name):
+                alpha = params.scalars[name]
 
-                delta_through_step = exact_through_step
-            case FiniteDifference(epsilon, step):
-                tracked = to_vector(only_states(cell_state))
-                from_targets = jax.linear_transpose(grad_through_step, tracked.vector)
-                changed_delta = jax.linear_transpose(changed_credit, tracked.vector)
+                @do()
+                def leak_pull(grads: tuple[St, Y]):
+                    grad_next_state, _ = grads
+                    grad_params, (grad_state, grad_x) = yield from cell_pull_back(grads)
+                    grad_through_leak = jax.tree.map(lambda g: (1 - alpha) * g, only_states(grad_next_state))
+                    grad_through_cell = merge(without_states(grad_state), grad_through_leak)
+                    return pure(Proxy[Log](), (grad_params, (grad_through_cell, grad_x)))
+
+                step = Step(pull=leak_pull, push=flipped(leak_pull))
+
+            case FiniteDifference(epsilon, probe):
+                from_targets = jax.linear_transpose(lambda g: credit_through(cell_pull_back, g)[0], tracked.vector)
 
                 def step_from(tracked_vector: jax.Array) -> jax.Array:
                     probed_state = keep_left(tracked.to_param(tracked_vector), cell_state)
                     (probed_next_state, _), _ = cell.step.arrow.run((params, (probed_state, x))).value
                     return to_vector(only_states(probed_next_state)).vector
 
-                def finite_through_step(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
-                    h = probe_step(step)(epsilon, tracked.vector, delta_tracked)
+                def finite_push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
+                    h = probe_step(probe)(epsilon, tracked.vector, delta_tracked)
                     ahead = step_from(tracked.vector + h * delta_tracked)
                     behind = step_from(tracked.vector - h * delta_tracked)
-                    (delta_from_tracked,) = changed_delta(((ahead - behind) / (2 * h), delta_tracked))
                     (delta_from_targets,) = from_targets(delta_targets)
-                    return delta_from_targets + delta_from_tracked
+                    return delta_from_targets + (ahead - behind) / (2 * h)
 
-                delta_through_step = finite_through_step
+                step = Step(pull=cell_pull_back, push=finite_push)
 
-        next_influence_state = update_influence(params, delta_through_step, grad_through_step, influence_state)
+        match rule_input.clip:
+            case NotClipped():
+                clipped_step = step
+
+            case LanczosClip(limit, vectors, tolerance, prng, logs):
+                mix_key, random_key, next_key = jax.random.split(whole_state.prngs[prng], 3)
+                columns = pushed_columns(tracked.vector, influence_state)
+                n, p = columns.shape
+                mixed = columns @ jax.random.normal(mix_key, (p,), columns.dtype)
+                start = jnp.where(
+                    jnp.linalg.norm(mixed) > 0,
+                    mixed,
+                    jax.random.normal(random_key, (n,), columns.dtype),
+                )
+                lanczos = decomp.tridiag_sym(min(vectors, n), reortho="full", custom_vjp=False)
+                Q, T, residual, _ = lanczos(lambda g: credit_through(step.pull, g)[1], start)
+                eigenvalues, small_directions = jnp.linalg.eigh(T)
+                directions = Q.T @ small_directions  # pyright: ignore[reportAttributeAccessIssue]
+                error = jnp.linalg.norm(residual) * jnp.abs(small_directions[-1])
+                converged = error < tolerance * jnp.abs(eigenvalues)
+                over = jnp.where(converged, eigenvalues - jnp.clip(eigenvalues, -limit, limit), 0.0)
+
+                def seen(kind: EigenvalueLog) -> jax.Array:
+                    match kind:
+                        case Lowest():
+                            return jnp.min(eigenvalues)
+                        case Highest():
+                            return jnp.max(eigenvalues)
+                        case HowManyClipped():
+                            return jnp.count_nonzero(over)
+
+                clipped_step = rerouted(step, lambda credit: (credit, -directions @ (over * (directions.T @ credit))))
+                influence_state = Env.prngs[prng].set(influence_state, PRNG(next_key))
+                _ = yield from tell(Env(arrays=pmap({label: seen(log) for label, log in logs})))
+
+        full_step = rerouted(clipped_step, lambda credit: (jnp.multiply(scale, credit), jnp.multiply(shift, credit)))
+        next_influence_state = update_influence(
+            params,
+            full_step.push,
+            lambda g: credit_through(full_step.pull, g)[0],
+            influence_state,
+        )
 
         @do()
         def backward(grads: tuple[St, Y]):
             grad_next_state, grad_y = grads
             grad_next_cell_state = without_influence(grad_next_state)
-            grad_params_from_cell, (grad_cell_state, grad_x) = yield from pull_back((grad_next_cell_state, grad_y))
+            grad_params_from_cell, (grad_cell_state, grad_x) = yield from full_step.pull((grad_next_cell_state, grad_y))
             grad_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_cell_state))
             grad_params_from_influence = vec_to_target(
                 grad_through_influence(
@@ -194,6 +267,9 @@ def start_state(
 
 
 def rtrl[X, Y](targets: frozenset[str], states: frozenset[str], influence: str) -> LearningRule[X, Y]:
+    def pushed_columns(tracked: jax.Array, influence_state: St) -> jax.Array:
+        return influence_state.influences[influence]
+
     def update_influence(
         params: Par,
         push: Callable[[jax.Array, jax.Array], jax.Array],
@@ -220,7 +296,15 @@ def rtrl[X, Y](targets: frozenset[str], states: frozenset[str], influence: str) 
         return grad_tracked @ influence_state.influences[influence]
 
     def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
-        return rtrl_like(rule_input, targets, states, frozenset({influence}), update_influence, grad_through_influence)
+        return rtrl_like(
+            rule_input,
+            targets,
+            states,
+            frozenset({influence}),
+            pushed_columns,
+            update_influence,
+            grad_through_influence,
+        )
 
     def gradient_memory_origin(start_cell: Callable[[Par, Callable[[str], PRNG]], St]) -> Origin:
         def start(p: Par, key: Callable[[str], PRNG]) -> St:
@@ -248,6 +332,10 @@ def uoro[X, Y](
     aux: str,
     prng: str,
 ) -> LearningRule[X, Y]:
+    def pushed_columns(tracked: jax.Array, influence_state: St) -> jax.Array:
+        A0, _ = influence_state.uoros[aux]
+        return A0[:, None]
+
     def update_influence(
         params: Par,
         push: Callable[[jax.Array, jax.Array], jax.Array],
@@ -279,7 +367,15 @@ def uoro[X, Y](
         return (grad_tracked @ A0) * B0
 
     def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
-        return rtrl_like(rule_input, targets, states, frozenset({aux, prng}), update_influence, grad_through_influence)
+        return rtrl_like(
+            rule_input,
+            targets,
+            states,
+            frozenset({aux, prng}),
+            pushed_columns,
+            update_influence,
+            grad_through_influence,
+        )
 
     def gradient_memory_origin(start_cell: Callable[[Par, Callable[[str], PRNG]], St]) -> Origin:
         def start(p: Par, key: Callable[[str], PRNG]) -> St:
@@ -328,6 +424,9 @@ def rflo[X](
 def truncated[X, Y](states: frozenset[str]) -> LearningRule[X, Y]:
     targets = frozenset[str]()
 
+    def pushed_columns(tracked: jax.Array, influence_state: St) -> jax.Array:
+        return jnp.zeros((tracked.size, 0), tracked.dtype)
+
     def update_influence(
         params: Par,
         push: Callable[[jax.Array, jax.Array], jax.Array],
@@ -346,7 +445,15 @@ def truncated[X, Y](states: frozenset[str]) -> LearningRule[X, Y]:
         return jnp.zeros(0)
 
     def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
-        return rtrl_like(rule_input, targets, states, frozenset(), update_influence, grad_through_influence)
+        return rtrl_like(
+            rule_input,
+            targets,
+            states,
+            frozenset(),
+            pushed_columns,
+            update_influence,
+            grad_through_influence,
+        )
 
     def gradient_memory_origin(start_cell: Callable[[Par, Callable[[str], PRNG]], St]) -> Origin:
         return Origin(lambda key: Env(), lambda p, key: Env())
@@ -377,6 +484,40 @@ def finite_difference[X, Y](rule: LearningRule[X, Y], epsilon: float, step: Prob
                     step=step,
                 ),
             )
+        ),
+    )
+
+
+def lanczos_clipped[X, Y](
+    rule: LearningRule[X, Y],
+    limit: float,
+    vectors: int,
+    tolerance: float,
+    prng: str,
+    logs: tuple[tuple[str, EigenvalueLog], ...],
+) -> LearningRule[X, Y]:
+    """Keeps the eigenvalues of J in M1 = J @ M0 + B between -limit and limit. limit=math.inf only logs them.
+
+    J must be symmetric, as I - lr * H is. A gradient clip, momentum or Adam inside the step breaks that, and then
+    Lanczos finds the wrong directions.
+    """
+    clip = LanczosClip(
+        limit=limit,
+        vectors=vectors,
+        tolerance=tolerance,
+        prng=prng,
+        logs=logs,
+    )
+
+    def start(p: Par, key: Callable[[str], PRNG]) -> St:
+        return Env(prngs=pmap({prng: key(prng)}))
+
+    return replace(
+        rule,
+        on_cell=lambda rule_input: rule.on_cell(replace(rule_input, clip=clip)),
+        gradient_memory_origin=lambda start_cell: both(
+            rule.gradient_memory_origin(start_cell),
+            Origin(lambda key: Env(), start),
         ),
     )
 

@@ -17,6 +17,7 @@ from meta_learn_lib.blocks.vae import *
 from meta_learn_lib.choices.activations import *
 from meta_learn_lib.choices.clips import *
 from meta_learn_lib.choices.cuts import *
+from meta_learn_lib.choices.influence_clips import *
 from meta_learn_lib.choices.initializers import *
 from meta_learn_lib.choices.momenta import *
 from meta_learn_lib.choices.priors import *
@@ -336,10 +337,21 @@ oho_rnn_bare = oho(
     targets=BARE_META_TARGETS,
     inner=bare_inner,
     inner_steps=Once(),
-    rule=rtrl(
-        targets=BARE_META_TARGETS,
-        states=BARE_WEIGHTS,
-        influence="influence_of_lr",
+    rule=lanczos_clipped(
+        rule=rtrl(
+            targets=BARE_META_TARGETS,
+            states=BARE_WEIGHTS,
+            influence="influence_of_lr",
+        ),
+        limit=0.999,
+        vectors=40,
+        tolerance=1e-3,
+        prng="lanczos",
+        logs=(
+            ("lowest_eigenvalue", Lowest()),
+            ("highest_eigenvalue", Highest()),
+            ("eigenvalues_clipped", HowManyClipped()),
+        ),
     ),
     after_step=influence_observed(
         influence="influence_of_lr",
