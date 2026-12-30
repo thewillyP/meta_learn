@@ -121,12 +121,7 @@ COLUMN_RULES = {
 
 
 def influence_and_gradient(name: str, M: jax.Array) -> tuple[jax.Array, jax.Array]:
-    """The clip is only for the influence that is kept. The gradient goes through the real J of the current step once.
-
-    Algorithm 1 of UORO, C. Tallec and Y. Ollivier 2017, https://arxiv.org/abs/1702.05043
-    """
-
-    J, clipped_J = symmetric_matrix()
+    _, clipped_J = symmetric_matrix()
 
     def moved(times_M: jax.Array) -> jax.Array:
         match name:
@@ -135,7 +130,8 @@ def influence_and_gradient(name: str, M: jax.Array) -> tuple[jax.Array, jax.Arra
             case _:
                 return times_M + jnp.eye(SIZE)
 
-    return moved(clipped_J @ M), jnp.sum(moved(J @ M), axis=0)
+    influence = moved(clipped_J @ M)
+    return influence, jnp.sum(influence, axis=0)
 
 
 @pytest.mark.parametrize("name", RULES)
@@ -181,7 +177,7 @@ def test_the_clip_reaches_uoro(name: str):
     next_A, _ = after.uoros["aux"]
     signs = next_A - jnp.sqrt(jnp.linalg.norm(B) / jnp.linalg.norm(moved_A)) * moved_A
     assert jnp.allclose(jnp.abs(signs), 1.0, rtol=0, atol=1e-6)
-    assert jnp.allclose(gradient.biases["b"], jnp.sum(J @ A) * B + 1.0, rtol=0, atol=1e-7)
+    assert jnp.allclose(gradient.biases["b"], jnp.sum(moved_A) * B + 1.0, rtol=0, atol=1e-7)
 
 
 def test_a_clip_without_a_limit_changes_nothing_and_still_logs():

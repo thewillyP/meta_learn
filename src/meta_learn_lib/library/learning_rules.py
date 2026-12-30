@@ -51,6 +51,7 @@ def rtrl_like[X, Y](
             Par,
             Callable[[jax.Array, jax.Array], jax.Array],
             Callable[[jax.Array], jax.Array],
+            jax.Array,
             St,
         ],
         St,
@@ -155,10 +156,11 @@ def rtrl_like[X, Y](
 
                 step = Step(pull=cell_pull_back, push=finite_push)
 
+        columns = pushed_columns(tracked.vector, influence_state)
         clipping = yield from influence_clip(rule_input.clip)(
             ClipInput(
                 times_J=lambda g: credit_through(step.pull, g)[1],
-                columns=pushed_columns(tracked.vector, influence_state),
+                columns=columns,
                 memory=only_clip_memory(whole_state),
             )
         )
@@ -180,13 +182,15 @@ def rtrl_like[X, Y](
             return pure(Proxy[Log](), (grad_params, (merge(grad_state, grad_around_step), grad_x)))
 
         def full_push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
-            delta_through_step = step.push(delta_targets, delta_tracked) - clipping.excess(delta_tracked)
-            return changed_delta(delta_through_step, delta_tracked)
+            return changed_delta(step.push(delta_targets, delta_tracked), delta_tracked)
+
+        cut, _ = changed_credit(clipping.excess)
 
         next_influence_state = update_influence(
             params,
             full_push,
             lambda g: credit_through(full_pull, g)[0],
+            cut,
             influence_state,
         )
 
@@ -196,12 +200,14 @@ def rtrl_like[X, Y](
             grad_next_cell_state = without_memory(grad_next_state)
             grad_params_from_cell, (grad_cell_state, grad_x) = yield from full_pull((grad_next_cell_state, grad_y))
             grad_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_cell_state))
+            grad_next_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_next_cell_state))
+            grad_columns = grad_tracked @ columns - grad_next_tracked @ cut
             grad_params_from_influence = vec_to_target(
                 grad_through_influence(
                     params,
                     grad_next_cell_state,
                     grad_y,
-                    grad_tracked,
+                    grad_columns,
                     influence_state,
                 )
             )
@@ -245,6 +251,7 @@ def rtrl[X, Y](targets: frozenset[str], states: frozenset[str], influence: str) 
         params: Par,
         push: Callable[[jax.Array, jax.Array], jax.Array],
         row: Callable[[jax.Array], jax.Array],
+        cut: jax.Array,
         influence_state: St,
     ) -> St:
         M0 = influence_state.influences[influence]
@@ -255,16 +262,16 @@ def rtrl[X, Y](targets: frozenset[str], states: frozenset[str], influence: str) 
             J_p = immediate_influence(push, row, (n, p))
             jmp_M0 = jax.vmap(lambda col: push(jnp.zeros(p), col), in_axes=1, out_axes=1)(M0)
             M1 = jmp_M0 + J_p
-        return Env.influences[influence].set(influence_state, JACOBIAN(M1))
+        return Env.influences[influence].set(influence_state, JACOBIAN(M1 - cut))
 
     def grad_through_influence(
         params: Par,
         grad_next_state: St,
         grad_y: Y,
-        grad_tracked: jax.Array,
+        grad_columns: jax.Array,
         influence_state: St,
     ) -> jax.Array:
-        return grad_tracked @ influence_state.influences[influence]
+        return grad_columns
 
     def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
         return rtrl_like(
@@ -311,13 +318,14 @@ def uoro[X, Y](
         params: Par,
         push: Callable[[jax.Array, jax.Array], jax.Array],
         row: Callable[[jax.Array], jax.Array],
+        cut: jax.Array,
         influence_state: St,
     ) -> St:
         A0, B0 = influence_state.uoros[aux]
         key = influence_state.prngs[prng]
         noise_key, next_key = jax.random.split(key)
         nu = distribution(PRNG(noise_key), A0.shape)
-        jmp_A0 = push(jnp.zeros_like(B0), A0)
+        jmp_A0 = push(jnp.zeros_like(B0), A0) - cut[:, 0]
         nu_J_p = row(nu)
         rho0 = jnp.sqrt(optax.safe_norm(B0, 1e-12) / optax.safe_norm(jmp_A0, 1e-12))
         rho1 = jnp.sqrt(optax.safe_norm(nu_J_p, 1e-12) / optax.safe_norm(nu, 1e-12))
@@ -331,11 +339,11 @@ def uoro[X, Y](
         params: Par,
         grad_next_state: St,
         grad_y: Y,
-        grad_tracked: jax.Array,
+        grad_columns: jax.Array,
         influence_state: St,
     ) -> jax.Array:
-        A0, B0 = influence_state.uoros[aux]
-        return (grad_tracked @ A0) * B0
+        _, B0 = influence_state.uoros[aux]
+        return grad_columns * B0
 
     def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
         return rtrl_like(
@@ -402,6 +410,7 @@ def truncated[X, Y](states: frozenset[str]) -> LearningRule[X, Y]:
         params: Par,
         push: Callable[[jax.Array, jax.Array], jax.Array],
         row: Callable[[jax.Array], jax.Array],
+        cut: jax.Array,
         influence_state: St,
     ) -> St:
         return influence_state
@@ -410,7 +419,7 @@ def truncated[X, Y](states: frozenset[str]) -> LearningRule[X, Y]:
         params: Par,
         grad_next_state: St,
         grad_y: Y,
-        grad_tracked: jax.Array,
+        grad_columns: jax.Array,
         influence_state: St,
     ) -> jax.Array:
         return jnp.zeros(0)

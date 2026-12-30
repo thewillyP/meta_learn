@@ -37,7 +37,7 @@ class ClipInput:
 
 @dataclass(frozen=True)
 class Clipping:
-    excess: Callable[[jax.Array], jax.Array]
+    excess: jax.Array
     next_memory: St
 
 
@@ -70,7 +70,7 @@ def over_limit(eigenvalues: jax.Array, limit: float) -> jax.Array:
 
 @overload
 def influence_clip(t: NotClipped) -> Callable[[ClipInput], Writer[Log, Clipping]]:
-    return lambda given: pure(Proxy[Log](), Clipping(excess=jnp.zeros_like, next_memory=given.memory))
+    return lambda given: pure(Proxy[Log](), Clipping(excess=jnp.zeros_like(given.columns), next_memory=given.memory))
 
 
 @overload
@@ -106,7 +106,7 @@ def influence_clip(t: LanczosClip) -> Callable[[ClipInput], Writer[Log, Clipping
         return pure(
             Proxy[Log](),
             Clipping(
-                excess=lambda vector: directions @ (over * (directions.T @ vector)),
+                excess=(directions * over) @ (directions.T @ given.columns),
                 next_memory=Env(prngs=pmap({t.prng: PRNG(next_key)})),
             ),
         )
@@ -132,7 +132,13 @@ def influence_clip(t: ColumnClip) -> Callable[[ClipInput], Writer[Log, Clipping]
             start = jnp.where(is_zero, jnp.ones_like(column), column)
             return jnp.where(is_zero, 0.0, over_limit_of(given.times_J, start))
 
-        return pure(Proxy[Log](), Clipping(excess=excess, next_memory=given.memory))
+        return pure(
+            Proxy[Log](),
+            Clipping(
+                excess=jax.vmap(excess, in_axes=1, out_axes=1)(given.columns),
+                next_memory=given.memory,
+            ),
+        )
 
     return clip
 
