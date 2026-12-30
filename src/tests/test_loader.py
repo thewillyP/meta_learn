@@ -55,9 +55,7 @@ PADDING = {"x": -1.0, "y": -1.0, "z": -1.0}
 
 def read(term, streams, count):
     with contextlib.closing(iter(dataloader(layout(term), streams, ".", 0, 0, 0))) as calls:
-        return [
-            {name: np.asarray(array) for name, array in call.data.items()} for call in itertools.islice(calls, count)
-        ]
+        return [{name: np.asarray(array) for name, array in call.items()} for call in itertools.islice(calls, count)]
 
 
 def tree_of(pool, root, global_seed):
@@ -533,9 +531,7 @@ def resumed_like_straight(term, streams, before, after):
     again.set_state(position)
     resumed = [next(again) for call in range(after)]
     return all(
-        np.array_equal(np.asarray(a.data[name]), np.asarray(b.data[name]))
-        for a, b in zip(straight, resumed)
-        for name in a.data
+        np.array_equal(np.asarray(a[name]), np.asarray(b[name])) for a, b in zip(straight, resumed) for name in a
     )
 
 
@@ -624,9 +620,7 @@ def same_calls(one, other):
 
 def read_with(term, streams, root, workers, count):
     with contextlib.closing(iter(dataloader(layout(term), streams, root, 0, 0, workers))) as calls:
-        return [
-            {name: np.asarray(array) for name, array in call.data.items()} for call in itertools.islice(calls, count)
-        ]
+        return [{name: np.asarray(array) for name, array in call.items()} for call in itertools.islice(calls, count)]
 
 
 def sequences_and_labels(folder):
@@ -692,7 +686,7 @@ def test_workers_resume_from_a_saved_position(tmp_path):
         position = json.loads(json.dumps(first.get_state()))
     with contextlib.closing(iter(loader)) as again:
         again.set_state(position)
-        resumed = [{name: np.asarray(array) for name, array in next(again).data.items()} for call in range(5)]
+        resumed = [{name: np.asarray(array) for name, array in next(again).items()} for call in range(5)]
     assert same_calls(resumed, straight[3:])
 
 

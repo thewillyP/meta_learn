@@ -316,12 +316,12 @@ def dataloader(
     global_seed: int,
     loader_seed: int,
     workers: int,
-) -> grain.IterDataset[Env]:
+) -> grain.IterDataset[dict[str, np.ndarray]]:
     def without_accelerator(worker: int, workers: int) -> None:
         jax.config.update("jax_platforms", "cpu")
 
     absl.flags.FLAGS.mark_as_parsed()
-    calls = (
+    return (
         grain.MapDataset.source(
             CallData(
                 layouts=layouts,
@@ -337,4 +337,7 @@ def dataloader(
             worker_init_fn=without_accelerator,
         )
     )
-    return calls.map(lambda arrays: Env(data=pmap({name: DATA(jnp.asarray(array)) for name, array in arrays.items()})))
+
+
+def uploaded(arrays: dict[str, np.ndarray]) -> Env:
+    return Env(data=pmap({name: DATA(jnp.asarray(array)) for name, array in arrays.items()}))

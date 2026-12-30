@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..data.streams import DataStream, dataloader
+from ..data.streams import DataStream, dataloader, uploaded
 from ..environment.env import Env
 from ..environment.record import fold, keep_left, names, recordwise, restrict_keys, without_keys
 from ..language.build import build
@@ -70,7 +70,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     def looped[Z](given: Experiment[Z]) -> Term[tuple[()], Z]:
         return given.program.scan(to_scan=frozenset(layout(given.program)), length=given.steps_per_call)
 
-    def loader_of[Z](given: Experiment[Z]) -> grain.IterDataset[Env]:
+    def loader_of[Z](given: Experiment[Z]) -> grain.IterDataset[dict[str, np.ndarray]]:
         return dataloader(
             layouts=layout(looped(given)),
             streams=given.streams,
@@ -122,7 +122,8 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     calls.start_prefetch()
     if begin.calls_done > 0:
         print(f"Resumed from checkpoint at call {begin.calls_done}.")
-    first_data = next(stream)
+    batches = map(uploaded, stream)
+    first_data = next(batches)
     compiled: Callable[[Env, Env, Env], tuple[Env, Env]] = (
         eqx.filter_jit(one_call_of(experiment), donate="all-except-first")
         .lower(parameters, begin.state, first_data)  # pyright: ignore[reportFunctionMemberAccess]
@@ -146,7 +147,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         _, sampler_shapes = eqx.filter_eval_shape(init_and_start, sampler_whole, start_key)
         read_by_sampler = restrict_keys(names(sampler_shapes))
 
-        def draws(global_seed: int) -> tuple[Env, Env, grain.IterDataset[Env]]:
+        def draws(global_seed: int) -> tuple[Env, Env, grain.IterDataset[dict[str, np.ndarray]]]:
             own_parameters, own_state = init_and_start_without(
                 sampler_whole,
                 parameter_key(global_seed),
@@ -155,9 +156,12 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             )
             return own_parameters, own_state, loader_of(replace(alone, global_seed=global_seed))
 
-        def inputs(drawn: tuple[Env, Env, grain.IterDataset[Env]], training_state: Env) -> tuple[Env, Env, Env]:
+        def inputs(
+            drawn: tuple[Env, Env, grain.IterDataset[dict[str, np.ndarray]]],
+            training_state: Env,
+        ) -> tuple[Env, Env, Env]:
             own_parameters, own_state, loader = drawn
-            return own_parameters, keep_left(read_by_sampler(training_state), own_state), next(iter(loader))
+            return own_parameters, keep_left(read_by_sampler(training_state), own_state), uploaded(next(iter(loader)))
 
         def only_logs(parameters: Env, state: Env, data: Env) -> Env:
             _, logs = one_call(parameters, state, data)
@@ -200,10 +204,10 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
     sampler_calls = tuple(spread_over_the_run(sampler.times_per_run) for sampler in experiment.samplers)
     prepared_samplers = tuple(prepared_sampler(sampler) for sampler in experiment.samplers)
     reached = begin
-    remaining = itertools.islice(itertools.chain([first_data], stream), experiment.calls - begin.calls_done)
+    remaining = itertools.islice(itertools.chain([first_data], batches), experiment.calls - begin.calls_done)
     with contextlib.closing(stream):
         for calls_done, data in enumerate(remaining, start=begin.calls_done + 1):
-            state, logs = compiled(parameters, reached.state, data)
+            state, logs = jax.block_until_ready(compiled(parameters, reached.state, data))
             reached = Checkpoint(state=state, loader_position=stream.get_state(), calls_done=calls_done)
             logging.scalars(table_of(logs, reached.calls_done))
             if not all(bool(jnp.isfinite(logs.arrays[name]).all()) for name in experiment.must_stay_finite):

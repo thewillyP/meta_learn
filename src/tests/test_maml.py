@@ -281,7 +281,7 @@ def test_maml_through_the_loader_and_the_runner_equals_one_step_by_hand():
         loader_seed=given.loader_seed,
         workers=given.loader_workers,
     )
-    first_call = {name: jnp.asarray(array[0]) for name, array in next(iter(calls)).data.items()}
+    first_call = {name: jnp.asarray(array[0]) for name, array in next(iter(calls)).items()}
     _, state = started(program)
     true = maml_by_hand(weights_of(state), [first_call], keep)
     silent = Logging(scalars=lambda table: None, picture=lambda picture: None, flush=lambda: None)

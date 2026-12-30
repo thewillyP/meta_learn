@@ -1,5 +1,6 @@
 import gc
 import math
+import threading
 import tracemalloc
 from collections.abc import Mapping
 from dataclasses import replace
@@ -20,7 +21,7 @@ from meta_learn_lib.choices.initializers import Constant
 from meta_learn_lib.choices.starters import Fresh
 from meta_learn_lib.data.datasets import ArrayFiles
 from meta_learn_lib.data.pools import ExamplesWhenNeeded, Given
-from meta_learn_lib.data.streams import DataStream, FromRun
+from meta_learn_lib.data.streams import DataStream, FromRun, uploaded
 from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.record import keep_left, names, restrict_keys
 from meta_learn_lib.environment.reset_schedule import Always
@@ -226,6 +227,20 @@ def test_pictures_are_spread_over_the_run_and_the_last_comes_at_the_end():
     for times, calls in calls_with_a_picture.items():
         steps = [picture.iteration for picture in pictures if picture.title == str(times)]
         assert steps == [call * experiment.steps_per_call for call in calls]
+
+
+def test_only_the_thread_that_trains_uploads_the_data(monkeypatch):
+    here = threading.current_thread()
+    uploads = []
+
+    def watched(arrays: dict[str, np.ndarray]) -> Env:
+        assert all(isinstance(array, np.ndarray) for array in arrays.values())
+        uploads.append(threading.current_thread())
+        return uploaded(arrays)
+
+    monkeypatch.setattr("meta_learn_lib.runner.run.uploaded", watched)
+    trained(experiment, NoCheckpoints())
+    assert uploads == [here] * experiment.calls
 
 
 def test_a_program_that_logs_nothing_still_runs():
