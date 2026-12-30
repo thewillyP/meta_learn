@@ -284,23 +284,28 @@ RNN32_BASELINE_TRIAL = Trial(
 
 BARE_WEIGHTS = RNN32_WEIGHTS
 BARE_CARRIED = RNN32_CARRIED
-BARE_OWN = RNN32_MAPPED | PASS_OWN
+BARE_OWN = RNN32_MAPPED | PASS_OWN | {"clip"}
 BARE_META_TARGETS = frozenset({"lr"})
 
+bare_clip = gradient_clip(
+    names=BARE_WEIGHTS,
+    kind=NoClip(),
+    memory="clip",
+)
 bare_training = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
     size=RNN32_TRAIN_BATCH,
     shared_gradient=SummedInside(),
     reduce=log_accuracy() >> masked_mean(),
-)
+).reparam(bare_clip)
 bare_validation = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
     size=RNN32_VALIDATION_BATCH,
     shared_gradient=SummedInside(),
     reduce=log_accuracy() >> masked_mean(),
-)
+).reparam(bare_clip)
 bare_test = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
@@ -458,7 +463,7 @@ bare_natural_meta = gradient_logged(
 )
 oho_rnn_bare_natural = oho(
     training=bare_training,
-    validation=bare_validation_outputs >> bare_validation_loss,
+    validation=bare_validation_outputs.reparam(bare_clip) >> bare_validation_loss,
     test=bare_test,
     weights=BARE_WEIGHTS,
     train_to_reset=BARE_CARRIED,

@@ -8,7 +8,7 @@ from .category.lib_types import Proxy
 from .category.writer import Writer, pure, tell
 from .choices.activations import Relu, Sigmoid, Softmax, Tanh, activation
 from .choices.augmentations import HorizontalFlip, RandomCrop
-from .choices.clips import HardClip, HardClipElementwise, SoftClip, SoftNormClip
+from .choices.clips import HardClip, HardClipElementwise, NoClip, SoftClip, SoftNormClip
 from .choices.cuts import Patches, Whole
 from .choices.influence_clips import Highest, HowManyClipped, Lowest
 from .choices.initializers import Constant, LecunNormal, Normal, Orthogonal, PytorchBias, PytorchUniform, Zeros
@@ -157,6 +157,7 @@ __all__ = [
     "Lowest",
     "Mixed",
     "NaturalGradient",
+    "NoClip",
     "NoNorm",
     "Normal",
     "Once",

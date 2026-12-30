@@ -13,6 +13,10 @@ class Clip: ...
 
 
 @dataclass(frozen=True)
+class NoClip(Clip): ...
+
+
+@dataclass(frozen=True)
 class HardClip(Clip):
     threshold: float
 
@@ -35,6 +39,11 @@ class SoftNormClip(Clip):
     headroom: float
     init_ema: float
     eps_root: float
+
+
+@overload
+def clip_transform(t: NoClip) -> optax.GradientTransformation:
+    return optax.identity()
 
 
 @overload
