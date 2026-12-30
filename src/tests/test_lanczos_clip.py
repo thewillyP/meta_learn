@@ -19,7 +19,14 @@ from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.language.build import build
 from meta_learn_lib.lib_types import DATA, JACOBIAN
 from meta_learn_lib.library.layers import recall, rnn, source
-from meta_learn_lib.library.learning_rules import changed, finite_difference, lanczos_clipped, rtrl, uoro
+from meta_learn_lib.library.learning_rules import (
+    changed,
+    column_clipped,
+    finite_difference,
+    lanczos_clipped,
+    rtrl,
+    uoro,
+)
 from meta_learn_lib.library.optimizers import sgd
 from meta_learn_lib.library.wiring import drop, total
 from meta_learn_lib.utility.distributions import rademacher
@@ -70,6 +77,10 @@ def clipped(rule: LearningRule[tuple[()], tuple[()]], limit: float) -> LearningR
     )
 
 
+def every_column_clipped(rule: LearningRule[tuple[()], tuple[()]]) -> LearningRule[tuple[()], tuple[()]]:
+    return column_clipped(rule=rule, limit=0.999, vectors=30)
+
+
 def symmetric_matrix() -> tuple[jax.Array, jax.Array]:
     inside_key, direction_key = jax.random.split(jax.random.key(1))
     inside = jax.random.uniform(inside_key, (SIZE - len(OUTSIDE),), minval=-0.9, maxval=0.9)
@@ -102,6 +113,29 @@ RULES = {
     ),
     "damped and mixed": changed(rule=clipped(biases, 0.999), changes=(Damped(mu=0.05), Mixed(beta=0.3))),
 }
+COLUMN_RULES = {
+    "exact": every_column_clipped(biases),
+    "finite difference": finite_difference(rule=every_column_clipped(biases), epsilon=1e-5, step=Relative()),
+    "damped and mixed": changed(rule=every_column_clipped(biases), changes=(Damped(mu=0.05), Mixed(beta=0.3))),
+}
+
+
+def influence_and_gradient(name: str, M: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """The clip is only for the influence that is kept. The gradient goes through the real J of the current step once.
+
+    Algorithm 1 of UORO, C. Tallec and Y. Ollivier 2017, https://arxiv.org/abs/1702.05043
+    """
+
+    J, clipped_J = symmetric_matrix()
+
+    def moved(times_M: jax.Array) -> jax.Array:
+        match name:
+            case "damped and mixed":
+                return 0.3 * (times_M + jnp.eye(SIZE) - 0.05 * M) + 0.7 * M
+            case _:
+                return times_M + jnp.eye(SIZE)
+
+    return moved(clipped_J @ M), jnp.sum(moved(J @ M), axis=0)
 
 
 @pytest.mark.parametrize("name", RULES)
@@ -109,24 +143,31 @@ def test_the_clip_equals_clipping_all_eigenvalues(name: str):
     M = jax.random.normal(jax.random.key(2), (SIZE, SIZE))
     J, clipped_J = symmetric_matrix()
     after, gradient, logs = one_step(RULES[name], M)
-    direct = jnp.eye(SIZE)
-    match name:
-        case "damped and mixed":
-            true = 0.3 * (clipped_J @ M + direct - 0.05 * M) + 0.7 * M
-        case _:
-            true = clipped_J @ M + direct
-    assert jnp.allclose(after.influences["M"], true, rtol=0, atol=1e-7)
-    assert jnp.allclose(gradient.biases["b"], jnp.sum(true, axis=0), rtol=0, atol=1e-6)
+    influence, true_gradient = influence_and_gradient(name, M)
+    assert jnp.allclose(after.influences["M"], influence, rtol=0, atol=1e-7)
+    assert jnp.allclose(gradient.biases["b"], true_gradient, rtol=0, atol=1e-6)
     assert not jnp.allclose(J @ M, clipped_J @ M, rtol=0, atol=1e-1)
     assert jnp.allclose(logs.arrays["lowest"], -2.5, atol=1e-7)
     assert jnp.allclose(logs.arrays["highest"], 3.1, atol=1e-7)
     assert logs.arrays["clipped"] == len(OUTSIDE)
 
 
-def test_the_clip_reaches_uoro():
-    rule = clipped(
-        uoro(targets=frozenset({"b"}), states=STATE, distribution=rademacher, aux="aux", prng="noise"), 0.999
-    )
+@pytest.mark.parametrize("name", COLUMN_RULES)
+def test_clipping_every_column_equals_clipping_all_eigenvalues(name: str):
+    M = jax.random.normal(jax.random.key(2), (SIZE, SIZE)).at[:, 0].set(0.0)
+    after, gradient, _ = one_step(COLUMN_RULES[name], M)
+    influence, true_gradient = influence_and_gradient(name, M)
+    assert jnp.allclose(after.influences["M"], influence, rtol=0, atol=1e-6)
+    assert jnp.allclose(gradient.biases["b"], true_gradient, rtol=0, atol=1e-6)
+
+
+UORO = uoro(targets=frozenset({"b"}), states=STATE, distribution=rademacher, aux="aux", prng="noise")
+CLIPPED_UORO = {"lanczos": clipped(UORO, 0.999), "every column": every_column_clipped(UORO)}
+
+
+@pytest.mark.parametrize("name", CLIPPED_UORO)
+def test_the_clip_reaches_uoro(name: str):
+    rule = CLIPPED_UORO[name]
     program = cell.gradient(rule) >> read_h >> total()
     parameters, state = started(program)
     J, clipped_J = symmetric_matrix()
@@ -134,8 +175,13 @@ def test_the_clip_reaches_uoro():
     data = Env(data=pmap({"x": DATA(jnp.zeros(INPUTS))}))
     A, B = jax.random.normal(jax.random.key(2), (2, SIZE))
     state = Env.uoros["aux"].set(state, (A, B))
+    (after, _), _ = build(program).step.arrow.run((recordwise().mappend(parameters, data), (state, ()))).value
     _, gradient = value_and_gradient(program, parameters, state, data)
-    assert jnp.allclose(gradient.biases["b"], jnp.sum(clipped_J @ A) * B + 1.0, rtol=0, atol=1e-7)
+    moved_A = clipped_J @ A
+    next_A, _ = after.uoros["aux"]
+    signs = next_A - jnp.sqrt(jnp.linalg.norm(B) / jnp.linalg.norm(moved_A)) * moved_A
+    assert jnp.allclose(jnp.abs(signs), 1.0, rtol=0, atol=1e-6)
+    assert jnp.allclose(gradient.biases["b"], jnp.sum(J @ A) * B + 1.0, rtol=0, atol=1e-7)
 
 
 def test_a_clip_without_a_limit_changes_nothing_and_still_logs():

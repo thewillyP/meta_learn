@@ -14,7 +14,7 @@ from ..category.lib_types import Proxy, Unit
 from ..category.mealy import Mealy
 from ..category.paralens import ParaLens
 from ..category.writer import Writer, pure
-from ..choices.influence_clips import ClipInput, EigenvalueLog, LanczosClip, influence_clip
+from ..choices.influence_clips import ClipInput, ColumnClip, EigenvalueLog, LanczosClip, influence_clip
 from ..choices.initializers import Init, initializer
 from ..choices.products import Exact, FiniteDifference, Leak, ProbeStep, probe_step
 from ..choices.starters import no_state
@@ -121,24 +121,6 @@ def rtrl_like[X, Y](
 
             return push
 
-        def rerouted(
-            inner_step: Step,
-            into: Callable[[jax.Array], jax.Array],
-            around: Callable[[jax.Array], jax.Array],
-        ) -> Step:
-            @do()
-            def pull(grads: tuple[St, Y]):
-                grad_next_state, grad_y = grads
-                credit, _ = jax.flatten_util.ravel_pytree(only_states(grad_next_state))
-                grad_into_step = merge(without_states(grad_next_state), vec_to_tracked(into(credit)))
-                grad_params, (grad_state, grad_x) = yield from inner_step.pull((grad_into_step, grad_y))
-                return pure(Proxy[Log](), (grad_params, (merge(grad_state, vec_to_tracked(around(credit))), grad_x)))
-
-            def push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
-                return into(inner_step.push(delta_targets, delta_tracked)) + around(delta_tracked)
-
-            return Step(pull=pull, push=push)
-
         match rule_input.product:
             case Exact():
                 step = Step(pull=cell_pull_back, push=flipped(cell_pull_back))
@@ -180,16 +162,31 @@ def rtrl_like[X, Y](
                 memory=only_clip_memory(whole_state),
             )
         )
-        clipped_step = rerouted(step, into=lambda v: v, around=lambda v: -clipping.excess(v))
-        full_step = rerouted(
-            clipped_step,
-            into=lambda v: jnp.multiply(scale, v),
-            around=lambda v: jnp.multiply(shift, v),
-        )
+
+        def changed_credit[T](credit: T) -> tuple[T, T]:
+            return jax.tree.map(lambda g: scale * g, credit), jax.tree.map(lambda g: shift * g, credit)
+
+        def changed_delta(delta_through_step: jax.Array, delta_around_step: jax.Array) -> jax.Array:
+            join = jax.linear_transpose(changed_credit, tracked.vector)
+            (delta_next_tracked,) = join((delta_through_step, delta_around_step))
+            return delta_next_tracked
+
+        @do()
+        def full_pull(grads: tuple[St, Y]):
+            grad_next_state, grad_y = grads
+            grad_into_step, grad_around_step = changed_credit(only_states(grad_next_state))
+            grad_next_into_step = merge(without_states(grad_next_state), grad_into_step)
+            grad_params, (grad_state, grad_x) = yield from step.pull((grad_next_into_step, grad_y))
+            return pure(Proxy[Log](), (grad_params, (merge(grad_state, grad_around_step), grad_x)))
+
+        def full_push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
+            delta_through_step = step.push(delta_targets, delta_tracked) - clipping.excess(delta_tracked)
+            return changed_delta(delta_through_step, delta_tracked)
+
         next_influence_state = update_influence(
             params,
-            full_step.push,
-            lambda g: credit_through(full_step.pull, g)[0],
+            full_push,
+            lambda g: credit_through(full_pull, g)[0],
             influence_state,
         )
 
@@ -197,7 +194,7 @@ def rtrl_like[X, Y](
         def backward(grads: tuple[St, Y]):
             grad_next_state, grad_y = grads
             grad_next_cell_state = without_memory(grad_next_state)
-            grad_params_from_cell, (grad_cell_state, grad_x) = yield from full_step.pull((grad_next_cell_state, grad_y))
+            grad_params_from_cell, (grad_cell_state, grad_x) = yield from full_pull((grad_next_cell_state, grad_y))
             grad_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_cell_state))
             grad_params_from_influence = vec_to_target(
                 grad_through_influence(
@@ -493,6 +490,19 @@ def lanczos_clipped[X, Y](
             rule.gradient_memory_origin(start_cell),
             Origin(lambda key: Env(), start),
         ),
+    )
+
+
+def column_clipped[X, Y](rule: LearningRule[X, Y], limit: float, vectors: int) -> LearningRule[X, Y]:
+    """Keeps the eigenvalues of J in M1 = J @ M0 + B between -limit and limit, with one Lanczos run per column of M0.
+
+    limit must be just below 1. More vectors come closer to the exact clip; each costs one product with J per column.
+    J must be symmetric, as in lanczos_clipped.
+    """
+    clip = ColumnClip(limit=limit, vectors=vectors)
+    return replace(
+        rule,
+        on_cell=lambda rule_input: rule.on_cell(replace(rule_input, clip=clip, clip_memory=frozenset())),
     )
 
 

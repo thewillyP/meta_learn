@@ -337,21 +337,14 @@ oho_rnn_bare = oho(
     targets=BARE_META_TARGETS,
     inner=bare_inner,
     inner_steps=Once(),
-    rule=lanczos_clipped(
+    rule=column_clipped(
         rule=rtrl(
             targets=BARE_META_TARGETS,
             states=BARE_WEIGHTS,
             influence="influence_of_lr",
         ),
-        limit=0.999,
-        vectors=40,
-        tolerance=1e-3,
-        prng="lanczos",
-        logs=(
-            ("lowest_eigenvalue", Lowest()),
-            ("highest_eigenvalue", Highest()),
-            ("eigenvalues_clipped", HowManyClipped()),
-        ),
+        limit=0.9999,
+        vectors=10,
     ),
     after_step=influence_observed(
         influence="influence_of_lr",

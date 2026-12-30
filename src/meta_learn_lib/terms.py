@@ -61,6 +61,7 @@ from .library.layers import (
 )
 from .library.learning_rules import (
     changed,
+    column_clipped,
     finite_difference,
     lanczos_clipped,
     rflo,
@@ -210,6 +211,7 @@ __all__ = [
     "build",
     "changed",
     "classifier",
+    "column_clipped",
     "concat",
     "conv2d",
     "conv_transpose2d",

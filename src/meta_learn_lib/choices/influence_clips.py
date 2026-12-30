@@ -3,7 +3,7 @@ from typing import Callable, overload
 import jax
 import jax.numpy as jnp
 from donotation import do
-from matfree import decomp
+from matfree import decomp, funm
 from plum import dispatch
 from pyrsistent import pmap
 
@@ -58,6 +58,16 @@ class LanczosClip(InfluenceClip):
     logs: tuple[tuple[str, EigenvalueLog], ...]
 
 
+@dataclass(frozen=True)
+class ColumnClip(InfluenceClip):
+    limit: float
+    vectors: int
+
+
+def over_limit(eigenvalues: jax.Array, limit: float) -> jax.Array:
+    return eigenvalues - jnp.clip(eigenvalues, -limit, limit)
+
+
 @overload
 def influence_clip(t: NotClipped) -> Callable[[ClipInput], Writer[Log, Clipping]]:
     return lambda given: pure(Proxy[Log](), Clipping(excess=jnp.zeros_like, next_memory=given.memory))
@@ -81,7 +91,7 @@ def influence_clip(t: LanczosClip) -> Callable[[ClipInput], Writer[Log, Clipping
         directions = Q.T @ small_directions  # pyright: ignore[reportAttributeAccessIssue]
         error = jnp.linalg.norm(residual) * jnp.abs(small_directions[-1])
         converged = error < t.tolerance * jnp.abs(eigenvalues)
-        over = jnp.where(converged, eigenvalues - jnp.clip(eigenvalues, -t.limit, t.limit), 0.0)
+        over = jnp.where(converged, over_limit(eigenvalues, t.limit), 0.0)
 
         def seen(kind: EigenvalueLog) -> jax.Array:
             match kind:
@@ -100,6 +110,29 @@ def influence_clip(t: LanczosClip) -> Callable[[ClipInput], Writer[Log, Clipping
                 next_memory=Env(prngs=pmap({t.prng: PRNG(next_key)})),
             ),
         )
+
+    return clip
+
+
+@overload
+def influence_clip(t: ColumnClip) -> Callable[[ClipInput], Writer[Log, Clipping]]:
+    """Lanczos for a function of a matrix times a vector, started from that vector.
+
+    T. Chen, "The Lanczos algorithm for matrix functions: a handbook for scientists", https://arxiv.org/abs/2410.11090
+    """
+
+    def clip(given: ClipInput) -> Writer[Log, Clipping]:
+        def excess(column: jax.Array) -> jax.Array:
+            lanczos = decomp.tridiag_sym(min(t.vectors, column.size), reortho="full", custom_vjp=False)
+            over_limit_of = funm.funm_lanczos_sym(
+                funm.dense_funm_sym_eigh(lambda eigenvalue: over_limit(eigenvalue, t.limit)),
+                lanczos,
+            )
+            is_zero = jnp.all(column == 0)
+            start = jnp.where(is_zero, jnp.ones_like(column), column)
+            return jnp.where(is_zero, 0.0, over_limit_of(given.times_J, start))
+
+        return pure(Proxy[Log](), Clipping(excess=excess, next_memory=given.memory))
 
     return clip
 
