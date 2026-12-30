@@ -10,6 +10,10 @@ class Parametrization: ...
 
 
 @dataclass(frozen=True)
+class Unchanged(Parametrization): ...
+
+
+@dataclass(frozen=True)
 class Softplus(Parametrization): ...
 
 
@@ -57,6 +61,11 @@ def lambert_w(x: jax.Array, iterations: int) -> jax.Array:
         wew = w * ew
         w = w - (wew - x) / (ew * (w + 1) - (w + 2) * (wew - x) / (2 * w + 2))
     return w
+
+
+@overload
+def parametrization(t: Unchanged) -> tuple[Callable[[jax.Array], jax.Array], Callable[[jax.Array], jax.Array]]:
+    return lambda x: x, lambda y: y
 
 
 @overload

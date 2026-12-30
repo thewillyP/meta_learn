@@ -54,11 +54,11 @@ def one_training_step(loss: Term[tuple[()], jax.Array], learner: Optimizer) -> T
     return (loss >> seed()).learn(learner)
 
 
-def train_then_validate(
+def train_then_validate[Y](
     step: Term[tuple[()], tuple[()]],
     steps: int,
-    validation: Term[tuple[()], jax.Array],
-) -> Term[tuple[()], jax.Array]:
+    validation: Term[tuple[()], Y],
+) -> Term[tuple[()], Y]:
     every_step = step.reset(to_reset=CARRIED, prng="resets", schedule=Always()).rename(
         prefixed(names=PER_EXAMPLE | {"resets"}, prefix="train_")
     )

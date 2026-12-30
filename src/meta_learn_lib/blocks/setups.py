@@ -1,5 +1,6 @@
 import jax
 
+from ..choices.parametrizations import Parametrization
 from ..choices.starters import Fresh, Start
 from ..choices.summaries import Values
 from ..environment.learning_rule import LearningRule
@@ -9,11 +10,14 @@ from ..environment.shared_gradient import SharedGradient, SummedInside
 from ..language.layout import layout
 from ..language.term import Term
 from ..library.layers import observed
+from ..library.learning_rules import natural_gradient
 from ..library.losses import log_labeled_mean, masked_mean, running_total
+from ..library.reparametrizations import elementwise
 from ..library.validation import validation
 from ..library.wiring import drop, log, seed
 from ..utility.util import prefixed
 from .inner_steps import InnerSteps, Once, Repeated
+from .meta_gradients import MetaGradient, NaturalGradient, PlainGradient
 from .names import FIRST_TOTAL, LOSS, RESETS, SECOND_TOTAL, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
 
 
@@ -138,13 +142,16 @@ def oho(
     validation_own: frozenset[str],
     test_own: frozenset[str],
     targets: frozenset[str],
+    parametrization: Parametrization,
     inner: Optimizer,
     inner_steps: InnerSteps,
     rule: LearningRule[tuple[()], tuple[()]],
     after_step: Term[tuple[()], tuple[()]],
+    meta_gradient: MetaGradient,
     meta: Optimizer,
 ) -> Term[tuple[()], tuple[()]]:
-    learned = (training >> seed()).learn(inner)
+    from_raw = elementwise(names=targets, kind=parametrization)
+    learned = (training >> seed()).learn(inner).reparam(from_raw)
     match inner_steps:
         case Once():
             tracked = (
@@ -179,6 +186,43 @@ def oho(
                 ).gradient(rule)
                 >> drop()
             )
+    validated = (
+        tracked
+        >> after_step
+        >> held_out_pass(
+            body=validation,
+            trained=(weights, Fresh()),
+            to_reset=validation_to_reset,
+            prng=RESETS,
+            own=validation_own,
+            prefix=VALIDATION_PREFIX,
+        )
+    )
+    match meta_gradient:
+        case PlainGradient():
+            followed = validated
+        case NaturalGradient(damping, outputs, loss):
+            followed = validated.gradient(
+                natural_gradient(
+                    targets=targets,
+                    states=weights,
+                    damping=damping,
+                    outputs=held_out_pass(
+                        body=outputs,
+                        trained=(weights, Fresh()),
+                        to_reset=validation_to_reset,
+                        prng=RESETS,
+                        own=validation_own,
+                        prefix=VALIDATION_PREFIX,
+                    ),
+                    loss=loss.rename(
+                        prefixed(
+                            names=validation_own,
+                            prefix=VALIDATION_PREFIX,
+                        )
+                    ),
+                )
+            )
     return (
         held_out_pass(
             body=test,
@@ -192,17 +236,8 @@ def oho(
         >> observed(
             names=targets,
             logs=(("hyperparameter", Values()),),
-        )
-        >> tracked
-        >> after_step
-        >> held_out_pass(
-            body=validation,
-            trained=(weights, Fresh()),
-            to_reset=validation_to_reset,
-            prng=RESETS,
-            own=validation_own,
-            prefix=VALIDATION_PREFIX,
-        )
+        ).reparam(from_raw)
+        >> followed
         >> seed()
     ).learn(meta)
 

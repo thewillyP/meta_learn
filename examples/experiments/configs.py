@@ -9,6 +9,7 @@ from meta_learn_lib.blocks.inner_steps import *
 from meta_learn_lib.blocks.inputs import *
 from meta_learn_lib.blocks.labels import *
 from meta_learn_lib.blocks.memscan import *
+from meta_learn_lib.blocks.meta_gradients import *
 from meta_learn_lib.blocks.names import *
 from meta_learn_lib.blocks.readouts import *
 from meta_learn_lib.blocks.rnn import *
@@ -20,6 +21,7 @@ from meta_learn_lib.choices.cuts import *
 from meta_learn_lib.choices.influence_clips import *
 from meta_learn_lib.choices.initializers import *
 from meta_learn_lib.choices.momenta import *
+from meta_learn_lib.choices.parametrizations import *
 from meta_learn_lib.choices.priors import *
 from meta_learn_lib.choices.products import *
 from meta_learn_lib.choices.starters import *
@@ -77,14 +79,17 @@ rnn32_readout = linear_readout(
     n_in=RNN32_HIDDEN,
     classes=RNN32_CLASSES,
 )
-rnn32_example = classifier(
-    features=row_states(
+rnn32_features = (
+    row_states(
         layer=rnn32_layer,
         name="x",
         columns=RNN32_COLUMNS,
         rows=RNN32_ROWS,
     )
-    >> last(),
+    >> last()
+)
+rnn32_example = classifier(
+    features=rnn32_features,
     readout=rnn32_readout,
     target="tgt",
     label_mask=LABEL_MASK,
@@ -160,6 +165,7 @@ oho_rnn32 = oho(
     validation_own=RNN32_OWN,
     test_own=RNN32_OWN,
     targets=RNN32_META_TARGETS,
+    parametrization=Unchanged(),
     inner=rnn32_inner,
     inner_steps=Once(),
     rule=finite_difference(
@@ -182,6 +188,7 @@ oho_rnn32 = oho(
         targets=RNN32_META_TARGETS,
         logs=(("influence_norm", L2()),),
     ),
+    meta_gradient=PlainGradient(),
     meta=rnn32_meta,
 )
 rnn32_baseline = baseline(
@@ -335,6 +342,7 @@ oho_rnn_bare = oho(
     validation_own=BARE_OWN,
     test_own=BARE_OWN,
     targets=BARE_META_TARGETS,
+    parametrization=Unchanged(),
     inner=bare_inner,
     inner_steps=Once(),
     rule=column_clipped(
@@ -351,6 +359,7 @@ oho_rnn_bare = oho(
         targets=BARE_META_TARGETS,
         logs=(("influence_norm", L2()),),
     ),
+    meta_gradient=PlainGradient(),
     meta=bare_meta,
 )
 OHO_RNN_BARE = Experiment(
@@ -410,6 +419,83 @@ RNN_BARE_BASELINE_TRIAL = Trial(
     training=replace(
         OHO_RNN_BARE,
         program=rnn_bare_baseline,
+    ),
+    evaluations=OHO_RNN_BARE_EVALUATIONS,
+)
+
+bare_validation_outputs = classifier_outputs(
+    features=rnn32_features,
+    readout=rnn32_readout,
+    target="tgt",
+    labels=Integers(),
+).batch(
+    to_map=RNN32_MAPPED,
+    size=RNN32_VALIDATION_BATCH,
+    shared_gradient=SummedInside(),
+)
+bare_validation_loss = (
+    classifier_scores(
+        label_mask=LABEL_MASK,
+        labels=Integers(),
+    ).batch(
+        to_map=frozenset(),
+        size=RNN32_VALIDATION_BATCH,
+        shared_gradient=SummedAfter(),
+    )
+    >> log_accuracy()
+    >> masked_mean()
+    >> log(LOSS)
+)
+bare_natural_meta = gradient_logged(
+    opt=sgd(
+        trained=(BARE_META_TARGETS, Fresh()),
+        learning_rate=("meta_lr", Constant(0.001)),
+        weight_decay=("meta_wd", Constant(0.0)),
+        momentum=("meta_mom", Constant(0.0)),
+        optstate="meta_opt",
+    ),
+    logs=(("natural_gradient", Values()),),
+)
+oho_rnn_bare_natural = oho(
+    training=bare_training,
+    validation=bare_validation_outputs >> bare_validation_loss,
+    test=bare_test,
+    weights=BARE_WEIGHTS,
+    train_to_reset=BARE_CARRIED,
+    validation_to_reset=BARE_CARRIED,
+    test_to_reset=BARE_CARRIED,
+    train_own=BARE_OWN,
+    validation_own=BARE_OWN,
+    test_own=BARE_OWN,
+    targets=BARE_META_TARGETS,
+    parametrization=Softplus(),
+    inner=bare_inner,
+    inner_steps=Once(),
+    rule=column_clipped(
+        rule=rtrl(
+            targets=BARE_META_TARGETS,
+            states=BARE_WEIGHTS,
+            influence="influence_of_lr",
+        ),
+        limit=0.9999,
+        vectors=10,
+    ),
+    after_step=influence_observed(
+        influence="influence_of_lr",
+        targets=BARE_META_TARGETS,
+        logs=(("influence_norm", L2()),),
+    ),
+    meta_gradient=NaturalGradient(
+        damping=0.00001,
+        outputs=bare_validation_outputs,
+        loss=bare_validation_loss,
+    ),
+    meta=bare_natural_meta,
+)
+OHO_RNN_BARE_NATURAL_TRIAL = Trial(
+    training=replace(
+        OHO_RNN_BARE,
+        program=oho_rnn_bare_natural,
     ),
     evaluations=OHO_RNN_BARE_EVALUATIONS,
 )
@@ -671,6 +757,7 @@ oho_vae = oho(
     validation_own=VAE_HELD_OUT_OWN,
     test_own=VAE_HELD_OUT_OWN,
     targets=VAE_META_TARGETS,
+    parametrization=Unchanged(),
     inner=vae_oho_inner,
     inner_steps=Once(),
     rule=finite_difference(
@@ -693,6 +780,7 @@ oho_vae = oho(
         targets=VAE_META_TARGETS,
         logs=(("influence_norm", L2()),),
     ),
+    meta_gradient=PlainGradient(),
     meta=vae_oho_meta,
 )
 OHO_VAE = replace(
@@ -963,6 +1051,7 @@ oho_sos = oho(
     validation_own=VAE_HELD_OUT_OWN,
     test_own=VAE_HELD_OUT_OWN,
     targets=VAE_META_TARGETS,
+    parametrization=Unchanged(),
     inner=sos_oho_inner,
     inner_steps=Once(),
     rule=finite_difference(
@@ -985,6 +1074,7 @@ oho_sos = oho(
         targets=VAE_META_TARGETS,
         logs=(("influence_norm", L2()),),
     ),
+    meta_gradient=PlainGradient(),
     meta=sos_oho_meta,
 )
 OHO_SOS = replace(
@@ -1110,6 +1200,7 @@ sos_beta_oho_lowcap_dec = oho(
     validation_own=VAE_HELD_OUT_OWN,
     test_own=VAE_HELD_OUT_OWN,
     targets=VAE_META_TARGETS,
+    parametrization=Unchanged(),
     inner=lowcap_inner,
     inner_steps=Once(),
     rule=changed(
@@ -1128,6 +1219,7 @@ sos_beta_oho_lowcap_dec = oho(
         targets=VAE_META_TARGETS,
         logs=(("influence_norm", L2()),),
     ),
+    meta_gradient=PlainGradient(),
     meta=lowcap_meta,
 )
 SOS_BETA_OHO_LOWCAP_DEC = replace(

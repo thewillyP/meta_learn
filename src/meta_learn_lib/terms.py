@@ -1,6 +1,7 @@
-from .blocks.classifiers import classifier, log_accuracy
+from .blocks.classifiers import classifier, classifier_outputs, classifier_scores, log_accuracy
 from .blocks.inner_steps import Once, Repeated
 from .blocks.labels import Integers, Probabilities
+from .blocks.meta_gradients import NaturalGradient, PlainGradient
 from .blocks.readouts import linear_readout
 from .blocks.setups import baseline, batched_loss, held_out_pass, oho, pooled_pass, windowed_loss
 from .category.lib_types import Proxy
@@ -13,7 +14,7 @@ from .choices.influence_clips import Highest, HowManyClipped, Lowest
 from .choices.initializers import Constant, LecunNormal, Normal, Orthogonal, PytorchBias, PytorchUniform, Zeros
 from .choices.momenta import AdamMoments, HeavyBall
 from .choices.norms import GroupNorm, LayerNorm, NoNorm
-from .choices.parametrizations import HardRelu, SiluPositive, SoftClamp, SoftRelu, Softplus, Squared
+from .choices.parametrizations import HardRelu, SiluPositive, SoftClamp, SoftRelu, Softplus, Squared, Unchanged
 from .choices.priors import GaussianPrior
 from .choices.products import Absolute, Relative
 from .choices.reductions import PerEntry, PerExample, Total
@@ -64,6 +65,7 @@ from .library.learning_rules import (
     column_clipped,
     finite_difference,
     lanczos_clipped,
+    natural_gradient,
     rflo,
     rtrl,
     smoothed,
@@ -153,6 +155,7 @@ __all__ = [
     "Log",
     "Lowest",
     "Mixed",
+    "NaturalGradient",
     "NoNorm",
     "Normal",
     "Once",
@@ -164,6 +167,7 @@ __all__ = [
     "Patches",
     "PerEntry",
     "PerExample",
+    "PlainGradient",
     "Probabilities",
     "Proxy",
     "PytorchBias",
@@ -190,6 +194,7 @@ __all__ = [
     "Tanh",
     "Term",
     "Total",
+    "Unchanged",
     "Values",
     "Whole",
     "Writer",
@@ -211,6 +216,8 @@ __all__ = [
     "build",
     "changed",
     "classifier",
+    "classifier_outputs",
+    "classifier_scores",
     "column_clipped",
     "concat",
     "conv2d",
@@ -261,6 +268,7 @@ __all__ = [
     "memory_scan",
     "multiplicative_descent",
     "names",
+    "natural_gradient",
     "norm",
     "observed",
     "oho",

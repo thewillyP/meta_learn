@@ -23,6 +23,8 @@ from ..environment.env import Env, Log, Par, St
 from ..environment.learning_rule import LearningRule, RuleInput
 from ..environment.origin import Origin, both
 from ..environment.record import keep_left, restrict_keys, without_keys
+from ..language.build import build
+from ..language.term import Term
 from ..lib_types import JACOBIAN, PRNG, SCALAR
 from ..utility.distributions import SAMPLER
 from ..utility.util import Vector, to_vector, zero_cotangent_like
@@ -576,4 +578,93 @@ def smoothed[X, Y](rule: LearningRule[X, Y], decay: float, memory: str) -> Learn
         rule,
         on_cell=on_cell,
         gradient_memory_origin=gradient_memory_origin,
+    )
+
+
+def natural_gradient[X, Y, Z](
+    targets: frozenset[str],
+    states: frozenset[str],
+    damping: float,
+    outputs: Term[X, Z],
+    loss: Term[Z, jax.Array],
+) -> LearningRule[X, Y]:
+    """Turns the gradient g of the targets into (F + damping * I)^-1 g, with F = K.T @ H @ K.
+
+    K is the Jacobian of the network's outputs with respect to the targets, H the Hessian of the loss with respect to
+    those outputs. K goes through the targets themselves and through states, the names the cell updates before the
+    network reads them: empty when the targets are the weights, the weights when the targets are hyperparameters.
+    A gradient clip inside the cell changes g and leaves F alone.
+
+    Do not put this around a single uoro. Its guess m of the influence M is right on average, so g is too, but F holds
+    m twice. With C the curvature of the loss with respect to the states:
+        average(m.T @ C @ m) = M.T @ C @ M + average((m - M).T @ C @ (m - M))
+    The last term is never negative, so F is too big on average, and the step can even point the wrong way on average.
+    Another noise distribution only changes the size of that term. Use rtrl, or average k guesses, which divides it by k.
+
+    Tallec and Ollivier, Unbiased Online Recurrent Optimization, 2017: https://arxiv.org/abs/1702.05043
+    Amari, Natural gradient works efficiently in learning, 1998: https://doi.org/10.1162/089976698300017746
+    """
+    only_targets = restrict_keys(targets)
+    without_targets = without_keys(targets)
+    only_states = restrict_keys(states)
+    without_states = without_keys(states)
+    network = build(outputs)
+    objective = build(loss)
+
+    def on_cell(rule_input: RuleInput[X, Y]) -> Mealy[Log, Par, Par, St, St, X, X, Y, Y]:
+        cell = rule_input.cell
+        merge = cell.step.monoid.mappend
+
+        @do()
+        def run(params_state_x: tuple[Par, tuple[St, X]]):
+            params, (state, x) = params_state_x
+            (next_state, y), cell_pull_back = yield from cell.step.arrow.run(params_state_x)
+            network_state = merge(without_states(state), only_states(next_state))
+            (next_network_state, z), network_pull_back = network.step.arrow.run((params, (network_state, x))).value
+            _, vec_to_target = jax.flatten_util.ravel_pytree(eqx.filter(only_targets(params), eqx.is_inexact_array))
+            zero_other_next_state = zero_cotangent_like(without_states(next_state))
+            zero_next_network_state = zero_cotangent_like(next_network_state)
+            zero_y = zero_cotangent_like(y)
+
+            def credit(grad_z: Z) -> jax.Array:
+                grad_params, (grad_state, _) = network_pull_back((zero_next_network_state, grad_z)).value
+                grad_next_state = merge(only_states(grad_state), zero_other_next_state)
+                grad_params_through_states, _ = cell_pull_back((grad_next_state, zero_y)).value
+                grad_targets, _ = jax.flatten_util.ravel_pytree(
+                    merge(only_targets(grad_params), only_targets(grad_params_through_states))
+                )
+                return grad_targets
+
+            def loss_gradient(z: Z) -> Z:
+                (_, value), pull_back = objective.step.arrow.run((params, (next_network_state, z))).value
+                _, (_, grad_z) = pull_back((zero_next_network_state, jnp.ones_like(value))).value
+                return grad_z
+
+            zero_credit, push = jax.vjp(credit, zero_cotangent_like(z))
+
+            def column(delta_targets: jax.Array) -> tuple[jax.Array, jax.Array]:
+                (delta_z,) = push(delta_targets)
+                _, curved_delta_z = eqx.filter_jvp(loss_gradient, (z,), (delta_z,))
+                return jax.flatten_util.ravel_pytree(delta_z)[0], jax.flatten_util.ravel_pytree(curved_delta_z)[0]
+
+            identity = jnp.eye(zero_credit.size)
+            K_transposed, HK_transposed = jax.vmap(column)(identity)
+            damped_F = K_transposed @ HK_transposed.T + damping * identity
+
+            @do()
+            def backward(grads: tuple[St, Y]):
+                grad_params, grad_state_and_x = yield from cell_pull_back(grads)
+                gradient, _ = jax.flatten_util.ravel_pytree(only_targets(grad_params))
+                natural = vec_to_target(jnp.linalg.solve(damped_F, gradient))
+                return pure(Proxy[Log](), (merge(without_targets(grad_params), natural), grad_state_and_x))
+
+            return pure(Proxy[Log](), ((next_state, y), backward))
+
+        return Mealy(ParaLens(Lens(run), cell.step.monoid))
+
+    return LearningRule(
+        targets=targets,
+        states=states,
+        on_cell=on_cell,
+        gradient_memory_origin=lambda start_cell: Origin(lambda key: Env(), lambda p, key: Env()),
     )

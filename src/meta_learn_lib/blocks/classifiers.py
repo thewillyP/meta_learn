@@ -15,16 +15,29 @@ from .labels import Integers, Labels, Probabilities
 from .names import ACCURACY
 
 
-def classifier(
+def classifier_outputs(
     features: Term[tuple[()], jax.Array],
     readout: Term[jax.Array, jax.Array],
     target: str,
-    label_mask: float,
     labels: Labels,
-) -> Term[tuple[()], tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]]:
+) -> Term[tuple[()], tuple[jax.Array, jax.Array]]:
     match labels:
         case Integers():
             shape = ()
+        case Probabilities(classes):
+            shape = (classes,)
+    return paired(
+        main=features >> readout,
+        other=source(name=target, shape=shape),
+    )
+
+
+def classifier_scores(
+    label_mask: float,
+    labels: Labels,
+) -> Term[tuple[jax.Array, jax.Array], tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]]:
+    match labels:
+        case Integers():
             loss = cross_entropy_with_integer_labels(
                 mask_value=label_mask,
                 reduction=PerExample(),
@@ -33,8 +46,7 @@ def classifier(
                 mask_value=label_mask,
                 reduction=PerExample(),
             )
-        case Probabilities(classes):
-            shape = (classes,)
+        case Probabilities():
             loss = cross_entropy(
                 mask_value=label_mask,
                 reduction=PerExample(),
@@ -43,13 +55,24 @@ def classifier(
                 mask_value=label_mask,
                 reduction=PerExample(),
             )
-    return (
-        paired(
-            main=features >> readout,
-            other=source(name=target, shape=shape),
-        )
-        >> copy()
-        >> (loss @ correct)
+    return copy() >> (loss @ correct)
+
+
+def classifier(
+    features: Term[tuple[()], jax.Array],
+    readout: Term[jax.Array, jax.Array],
+    target: str,
+    label_mask: float,
+    labels: Labels,
+) -> Term[tuple[()], tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]]:
+    return classifier_outputs(
+        features=features,
+        readout=readout,
+        target=target,
+        labels=labels,
+    ) >> classifier_scores(
+        label_mask=label_mask,
+        labels=labels,
     )
 
 
