@@ -14,7 +14,7 @@ from .choices.influence_clips import Highest, HowManyClipped, Lowest
 from .choices.initializers import Constant, LecunNormal, Normal, Orthogonal, PytorchBias, PytorchUniform, Zeros
 from .choices.momenta import AdamMoments, HeavyBall
 from .choices.norms import GroupNorm, LayerNorm, NoNorm
-from .choices.parametrizations import HardRelu, SiluPositive, SoftClamp, SoftRelu, Softplus, Squared, Unchanged
+from .choices.parametrizations import Exp, HardRelu, SiluPositive, SoftClamp, SoftRelu, Softplus, Squared, Unchanged
 from .choices.priors import GaussianPrior
 from .choices.products import Absolute, Relative
 from .choices.reductions import PerEntry, PerExample, Total
@@ -132,6 +132,7 @@ __all__ = [
     "DATA",
     "Damped",
     "Env",
+    "Exp",
     "Flagged",
     "Fresh",
     "GaussianPrior",
