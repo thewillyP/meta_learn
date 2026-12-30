@@ -7,15 +7,14 @@ import jax.flatten_util
 import jax.numpy as jnp
 import optax
 from donotation import do
-from matfree import decomp
 from pyrsistent import pmap
 
 from ..category.lens import Lens
 from ..category.lib_types import Proxy, Unit
 from ..category.mealy import Mealy
 from ..category.paralens import ParaLens
-from ..category.writer import Writer, pure, tell
-from ..choices.influence_clips import EigenvalueLog, Highest, HowManyClipped, LanczosClip, Lowest, NotClipped
+from ..category.writer import Writer, pure
+from ..choices.influence_clips import ClipInput, EigenvalueLog, LanczosClip, influence_clip
 from ..choices.initializers import Init, initializer
 from ..choices.products import Exact, FiniteDifference, Leak, ProbeStep, probe_step
 from ..choices.starters import no_state
@@ -64,14 +63,11 @@ def rtrl_like[X, Y](
     without_targets = without_keys(targets)
     only_states = restrict_keys(states)
     without_states = without_keys(states)
-    match rule_input.clip:
-        case NotClipped():
-            memory = influence
-        case LanczosClip(prng=prng):
-            memory = influence | {prng}
-    only_influence = restrict_keys(memory)
-    without_influence = without_keys(memory)
-    only_states_and_influence = restrict_keys(states | memory)
+    memory = influence | rule_input.clip_memory
+    only_influence = restrict_keys(influence)
+    only_clip_memory = restrict_keys(rule_input.clip_memory)
+    without_memory = without_keys(memory)
+    only_states_and_memory = restrict_keys(states | memory)
 
     @dataclass(frozen=True)
     class Step:
@@ -81,7 +77,7 @@ def rtrl_like[X, Y](
     @do()
     def run(params_state_x: tuple[Par, tuple[St, X]]):
         params, (whole_state, x) = params_state_x
-        cell_state = without_influence(whole_state)
+        cell_state = without_memory(whole_state)
         scale, shift = reduce(
             lambda so_far, change: step_change(change)(cell_state, *so_far),
             rule_input.changes,
@@ -125,21 +121,21 @@ def rtrl_like[X, Y](
 
             return push
 
-        def rerouted(inner_step: Step, route: Callable[[jax.Array], tuple[jax.Array, jax.Array]]) -> Step:
-            joined = jax.linear_transpose(route, tracked.vector)
-
+        def rerouted(
+            inner_step: Step,
+            into: Callable[[jax.Array], jax.Array],
+            around: Callable[[jax.Array], jax.Array],
+        ) -> Step:
             @do()
             def pull(grads: tuple[St, Y]):
                 grad_next_state, grad_y = grads
-                grad_next_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_next_state))
-                into_step, around_step = route(grad_next_tracked)
-                grad_into_step = merge(without_states(grad_next_state), vec_to_tracked(into_step))
+                credit, _ = jax.flatten_util.ravel_pytree(only_states(grad_next_state))
+                grad_into_step = merge(without_states(grad_next_state), vec_to_tracked(into(credit)))
                 grad_params, (grad_state, grad_x) = yield from inner_step.pull((grad_into_step, grad_y))
-                return pure(Proxy[Log](), (grad_params, (merge(grad_state, vec_to_tracked(around_step)), grad_x)))
+                return pure(Proxy[Log](), (grad_params, (merge(grad_state, vec_to_tracked(around(credit))), grad_x)))
 
             def push(delta_targets: jax.Array, delta_tracked: jax.Array) -> jax.Array:
-                (delta_next_tracked,) = joined((inner_step.push(delta_targets, delta_tracked), delta_tracked))
-                return delta_next_tracked
+                return into(inner_step.push(delta_targets, delta_tracked)) + around(delta_tracked)
 
             return Step(pull=pull, push=push)
 
@@ -177,42 +173,19 @@ def rtrl_like[X, Y](
 
                 step = Step(pull=cell_pull_back, push=finite_push)
 
-        match rule_input.clip:
-            case NotClipped():
-                clipped_step = step
-
-            case LanczosClip(limit, vectors, tolerance, prng, logs):
-                mix_key, random_key, next_key = jax.random.split(whole_state.prngs[prng], 3)
-                columns = pushed_columns(tracked.vector, influence_state)
-                n, p = columns.shape
-                mixed = columns @ jax.random.normal(mix_key, (p,), columns.dtype)
-                start = jnp.where(
-                    jnp.linalg.norm(mixed) > 0,
-                    mixed,
-                    jax.random.normal(random_key, (n,), columns.dtype),
-                )
-                lanczos = decomp.tridiag_sym(min(vectors, n), reortho="full", custom_vjp=False)
-                Q, T, residual, _ = lanczos(lambda g: credit_through(step.pull, g)[1], start)
-                eigenvalues, small_directions = jnp.linalg.eigh(T)
-                directions = Q.T @ small_directions  # pyright: ignore[reportAttributeAccessIssue]
-                error = jnp.linalg.norm(residual) * jnp.abs(small_directions[-1])
-                converged = error < tolerance * jnp.abs(eigenvalues)
-                over = jnp.where(converged, eigenvalues - jnp.clip(eigenvalues, -limit, limit), 0.0)
-
-                def seen(kind: EigenvalueLog) -> jax.Array:
-                    match kind:
-                        case Lowest():
-                            return jnp.min(eigenvalues)
-                        case Highest():
-                            return jnp.max(eigenvalues)
-                        case HowManyClipped():
-                            return jnp.count_nonzero(over)
-
-                clipped_step = rerouted(step, lambda credit: (credit, -directions @ (over * (directions.T @ credit))))
-                influence_state = Env.prngs[prng].set(influence_state, PRNG(next_key))
-                _ = yield from tell(Env(arrays=pmap({label: seen(log) for label, log in logs})))
-
-        full_step = rerouted(clipped_step, lambda credit: (jnp.multiply(scale, credit), jnp.multiply(shift, credit)))
+        clipping = yield from influence_clip(rule_input.clip)(
+            ClipInput(
+                times_J=lambda g: credit_through(step.pull, g)[1],
+                columns=pushed_columns(tracked.vector, influence_state),
+                memory=only_clip_memory(whole_state),
+            )
+        )
+        clipped_step = rerouted(step, into=lambda v: v, around=lambda v: -clipping.excess(v))
+        full_step = rerouted(
+            clipped_step,
+            into=lambda v: jnp.multiply(scale, v),
+            around=lambda v: jnp.multiply(shift, v),
+        )
         next_influence_state = update_influence(
             params,
             full_step.push,
@@ -223,7 +196,7 @@ def rtrl_like[X, Y](
         @do()
         def backward(grads: tuple[St, Y]):
             grad_next_state, grad_y = grads
-            grad_next_cell_state = without_influence(grad_next_state)
+            grad_next_cell_state = without_memory(grad_next_state)
             grad_params_from_cell, (grad_cell_state, grad_x) = yield from full_step.pull((grad_next_cell_state, grad_y))
             grad_tracked, _ = jax.flatten_util.ravel_pytree(only_states(grad_cell_state))
             grad_params_from_influence = vec_to_target(
@@ -237,11 +210,12 @@ def rtrl_like[X, Y](
             )
             grad_params = merge(grad_params_from_cell, grad_params_from_influence)
             grad_passed_back = without_states(grad_cell_state)
-            zero_stopped = zero_cotangent_like(only_states_and_influence(whole_state))
+            zero_stopped = zero_cotangent_like(only_states_and_memory(whole_state))
             grad_whole_state = merge(grad_passed_back, zero_stopped)
             return pure(Proxy[Log](), (grad_params, (grad_whole_state, grad_x)))
 
-        next_whole_state = merge(next_cell_state, next_influence_state)
+        next_memory = merge(next_influence_state, clipping.next_memory)
+        next_whole_state = merge(next_cell_state, next_memory)
         return pure(Proxy[Log](), ((next_whole_state, y), backward))
 
     return Mealy(ParaLens(Lens(run), cell.step.monoid))
@@ -514,7 +488,7 @@ def lanczos_clipped[X, Y](
 
     return replace(
         rule,
-        on_cell=lambda rule_input: rule.on_cell(replace(rule_input, clip=clip)),
+        on_cell=lambda rule_input: rule.on_cell(replace(rule_input, clip=clip, clip_memory=frozenset({prng}))),
         gradient_memory_origin=lambda start_cell: both(
             rule.gradient_memory_origin(start_cell),
             Origin(lambda key: Env(), start),

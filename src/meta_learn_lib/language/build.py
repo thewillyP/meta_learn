@@ -106,6 +106,7 @@ def build[X, Y](t: Gradient[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]
             changes=(),
             product=Exact(),
             clip=NotClipped(),
+            clip_memory=frozenset(),
         )
     )
 

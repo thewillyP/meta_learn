@@ -16,6 +16,7 @@ class RuleInput[X, Y]:
     changes: tuple[StepChange, ...]
     product: Product
     clip: InfluenceClip
+    clip_memory: frozenset[str]
 
 
 @dataclass(frozen=True)

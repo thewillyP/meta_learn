@@ -1,4 +1,16 @@
 from dataclasses import dataclass
+from typing import Callable, overload
+import jax
+import jax.numpy as jnp
+from donotation import do
+from matfree import decomp
+from plum import dispatch
+from pyrsistent import pmap
+
+from ..category.lib_types import Proxy
+from ..category.writer import Writer, pure, tell
+from ..environment.env import Env, Log, St
+from ..lib_types import PRNG
 
 
 @dataclass(frozen=True)
@@ -17,11 +29,28 @@ type EigenvalueLog = Lowest | Highest | HowManyClipped
 
 
 @dataclass(frozen=True)
-class NotClipped: ...
+class ClipInput:
+    times_J: Callable[[jax.Array], jax.Array]
+    columns: jax.Array
+    memory: St
 
 
 @dataclass(frozen=True)
-class LanczosClip:
+class Clipping:
+    excess: Callable[[jax.Array], jax.Array]
+    next_memory: St
+
+
+@dataclass(frozen=True)
+class InfluenceClip: ...
+
+
+@dataclass(frozen=True)
+class NotClipped(InfluenceClip): ...
+
+
+@dataclass(frozen=True)
+class LanczosClip(InfluenceClip):
     limit: float
     vectors: int
     tolerance: float
@@ -29,4 +58,57 @@ class LanczosClip:
     logs: tuple[tuple[str, EigenvalueLog], ...]
 
 
-type InfluenceClip = NotClipped | LanczosClip
+@overload
+def influence_clip(t: NotClipped) -> Callable[[ClipInput], Writer[Log, Clipping]]:
+    return lambda given: pure(Proxy[Log](), Clipping(excess=jnp.zeros_like, next_memory=given.memory))
+
+
+@overload
+def influence_clip(t: LanczosClip) -> Callable[[ClipInput], Writer[Log, Clipping]]:
+    @do()
+    def clip(given: ClipInput):
+        mix_key, random_key, next_key = jax.random.split(given.memory.prngs[t.prng], 3)
+        n, p = given.columns.shape
+        mixed = given.columns @ jax.random.normal(mix_key, (p,), given.columns.dtype)
+        start = jnp.where(
+            jnp.linalg.norm(mixed) > 0,
+            mixed,
+            jax.random.normal(random_key, (n,), given.columns.dtype),
+        )
+        lanczos = decomp.tridiag_sym(min(t.vectors, n), reortho="full", custom_vjp=False)
+        Q, T, residual, _ = lanczos(given.times_J, start)
+        eigenvalues, small_directions = jnp.linalg.eigh(T)
+        directions = Q.T @ small_directions  # pyright: ignore[reportAttributeAccessIssue]
+        error = jnp.linalg.norm(residual) * jnp.abs(small_directions[-1])
+        converged = error < t.tolerance * jnp.abs(eigenvalues)
+        over = jnp.where(converged, eigenvalues - jnp.clip(eigenvalues, -t.limit, t.limit), 0.0)
+
+        def seen(kind: EigenvalueLog) -> jax.Array:
+            match kind:
+                case Lowest():
+                    return jnp.min(eigenvalues)
+                case Highest():
+                    return jnp.max(eigenvalues)
+                case HowManyClipped():
+                    return jnp.count_nonzero(over)
+
+        _ = yield from tell(Env(arrays=pmap({label: seen(log) for label, log in t.logs})))
+        return pure(
+            Proxy[Log](),
+            Clipping(
+                excess=lambda vector: directions @ (over * (directions.T @ vector)),
+                next_memory=Env(prngs=pmap({t.prng: PRNG(next_key)})),
+            ),
+        )
+
+    return clip
+
+
+@overload
+def influence_clip(t: InfluenceClip) -> Callable[[ClipInput], Writer[Log, Clipping]]:
+    raise TypeError(f"no influence clip for {type(t).__name__}")
+
+
+@dispatch
+def influence_clip(t: InfluenceClip) -> Callable[[ClipInput], Writer[Log, Clipping]]:
+    raise TypeError(f"no influence clip for {type(t).__name__}")
