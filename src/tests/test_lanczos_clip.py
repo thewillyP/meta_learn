@@ -6,7 +6,16 @@ import pytest
 from pyrsistent import pmap
 
 from meta_learn_lib.choices.activations import Tanh
-from meta_learn_lib.choices.influence_clips import Highest, HowManyClipped, Lowest
+from meta_learn_lib.choices.influence_clips import (
+    ClipInput,
+    ColumnClip,
+    Highest,
+    HowManyClipped,
+    InfluenceClip,
+    LanczosClip,
+    Lowest,
+    influence_clip,
+)
 from meta_learn_lib.choices.initializers import Constant, Zeros
 from meta_learn_lib.choices.norms import NoNorm
 from meta_learn_lib.choices.products import Relative
@@ -17,7 +26,7 @@ from meta_learn_lib.environment.learning_rule import LearningRule
 from meta_learn_lib.environment.record import fold, recordwise
 from meta_learn_lib.environment.shared_gradient import SummedInside
 from meta_learn_lib.language.build import build
-from meta_learn_lib.lib_types import DATA, JACOBIAN
+from meta_learn_lib.lib_types import DATA, JACOBIAN, PRNG
 from meta_learn_lib.library.layers import recall, rnn, source
 from meta_learn_lib.library.learning_rules import (
     changed,
@@ -155,6 +164,29 @@ def test_clipping_every_column_equals_clipping_all_eigenvalues(name: str):
     influence, true_gradient = influence_and_gradient(name, M)
     assert jnp.allclose(after.influences["M"], influence, rtol=0, atol=1e-6)
     assert jnp.allclose(gradient.biases["b"], true_gradient, rtol=0, atol=1e-6)
+
+
+CLIPS = {
+    "lanczos": LanczosClip(limit=0.999, vectors=30, tolerance=1e-3, prng="lanczos", logs=LOGS),
+    "every column": ColumnClip(limit=0.999, vectors=30),
+}
+
+
+@pytest.mark.parametrize("clip", CLIPS.values(), ids=CLIPS)
+@pytest.mark.parametrize("eigenvalues", [(1.0, 1.0, 1.0), (2.0, -1.5, 0.5)], ids=["lr is zero", "three directions"])
+def test_the_clip_stops_when_no_direction_is_left(clip: InfluenceClip, eigenvalues: tuple[float, ...]):
+    J = jnp.repeat(jnp.array(eigenvalues, jnp.float32), SIZE // len(eigenvalues))
+    weights = jax.random.normal(jax.random.key(3), (100, 3), jnp.float32)
+
+    def excess(weight: jax.Array) -> jax.Array:
+        column = jnp.repeat(weight, SIZE // len(eigenvalues))[:, None]
+        memory = Env(prngs=pmap({"lanczos": PRNG(jax.random.key(4))}))
+        given = ClipInput(times_J=lambda v: J * v, columns=column, memory=memory)
+        return influence_clip(clip)(given).value.excess[:, 0]
+
+    columns = jnp.repeat(weights, SIZE // len(eigenvalues), axis=1)
+    expected = columns * (J - jnp.clip(J, -0.999, 0.999))
+    assert jnp.allclose(jax.vmap(excess)(weights), expected, rtol=0, atol=1e-5)
 
 
 UORO = uoro(targets=frozenset({"b"}), states=STATE, distribution=rademacher, aux="aux", prng="noise")

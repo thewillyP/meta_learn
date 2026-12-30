@@ -68,6 +68,27 @@ def over_limit(eigenvalues: jax.Array, limit: float) -> jax.Array:
     return eigenvalues - jnp.clip(eigenvalues, -limit, limit)
 
 
+def stopping_lanczos(vectors: int):
+    """Lanczos that stops when no new direction is left, for example when J is the identity because lr is 0.
+
+    `matfree` divides by the length of the next direction. A length of 0 turns that direction and all later ones into
+    NaN, so they are dropped here. A tiny length gives a direction made of rounding errors, so the small matrix is built
+    from the lengths, which keeps it apart from the real ones.
+    """
+    decompose = decomp.hessenberg(vectors, reortho="full", custom_vjp=False)
+
+    def run(times_J: Callable[[jax.Array], jax.Array], start: jax.Array):
+        Q, H, residual, inverse_length = decompose(times_J, start)
+        lengths = jnp.diag(H, -1)  # pyright: ignore[reportArgumentType]
+        T = jnp.diag(jnp.diag(H)) + jnp.diag(lengths, 1) + jnp.diag(lengths, -1)  # pyright: ignore[reportArgumentType]
+        return jax.tree.map(
+            lambda part: jnp.where(jnp.isfinite(part), part, 0.0),
+            (Q, T, residual, inverse_length),
+        )
+
+    return run
+
+
 @overload
 def influence_clip(t: NotClipped) -> Callable[[ClipInput], Writer[Log, Clipping]]:
     return lambda given: pure(Proxy[Log](), Clipping(excess=jnp.zeros_like(given.columns), next_memory=given.memory))
@@ -85,10 +106,9 @@ def influence_clip(t: LanczosClip) -> Callable[[ClipInput], Writer[Log, Clipping
             mixed,
             jax.random.normal(random_key, (n,), given.columns.dtype),
         )
-        lanczos = decomp.tridiag_sym(min(t.vectors, n), reortho="full", custom_vjp=False)
-        Q, T, residual, _ = lanczos(given.times_J, start)
+        Q, T, residual, _ = stopping_lanczos(min(t.vectors, n))(given.times_J, start)
         eigenvalues, small_directions = jnp.linalg.eigh(T)
-        directions = Q.T @ small_directions  # pyright: ignore[reportAttributeAccessIssue]
+        directions = Q.T @ small_directions
         error = jnp.linalg.norm(residual) * jnp.abs(small_directions[-1])
         converged = error < t.tolerance * jnp.abs(eigenvalues)
         over = jnp.where(converged, over_limit(eigenvalues, t.limit), 0.0)
@@ -123,10 +143,9 @@ def influence_clip(t: ColumnClip) -> Callable[[ClipInput], Writer[Log, Clipping]
 
     def clip(given: ClipInput) -> Writer[Log, Clipping]:
         def excess(column: jax.Array) -> jax.Array:
-            lanczos = decomp.tridiag_sym(min(t.vectors, column.size), reortho="full", custom_vjp=False)
             over_limit_of = funm.funm_lanczos_sym(
                 funm.dense_funm_sym_eigh(lambda eigenvalue: over_limit(eigenvalue, t.limit)),
-                lanczos,
+                stopping_lanczos(min(t.vectors, column.size)),
             )
             is_zero = jnp.all(column == 0)
             start = jnp.where(is_zero, jnp.ones_like(column), column)
